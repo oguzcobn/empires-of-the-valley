@@ -213,5 +213,19 @@ export function mountMonumentScene(host: HTMLElement, id: LandmarkId | UrbanId, 
     renderer.forceContextLoss();
   }
 
-  return { setLighting, dispose };
+  function setDaylightBalance(directScale: number) {
+    sun.intensity = LIGHTING.day.sun * directScale;
+    requestDraw();
+  }
+
+  function capture(target: HTMLCanvasElement) {
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
+    const canvas = renderer.domElement;
+    target.width = canvas.width;
+    target.height = canvas.height;
+    target.getContext('2d')?.drawImage(canvas, 0, 0);
+  }
+
+  return { setLighting, setDaylightBalance, capture, dispose };
 }

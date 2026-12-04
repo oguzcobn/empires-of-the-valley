@@ -8,6 +8,8 @@ import type { ArchitectureStyle, LandmarkId } from '../game/core/types';
 import type { MonumentLighting, mountMonumentScene } from '../game/rendering/three/monumentScene';
 import { t } from '../i18n';
 
+import { DaylightMatch } from './DaylightMatch';
+
 const groups = [
   ['turkish', 'Trabzon'], ['scottish', 'Edinburgh'],
   ['japanese', 'Kyoto'], ['medieval_european', 'Prag'],
@@ -68,6 +70,9 @@ export function MonumentViewer({ urban = false, style, initialBuilding }: { urba
         </label>
       </div>
       <div className="monument-stage" hidden={status === 'error'} aria-label={t(`building.${id}.name`)} ref={host} />
+      {status === 'ready' && lighting === 'day' && <DaylightMatch key={id}
+        capture={canvas => renderer.current?.capture(canvas)}
+        balance={scale => renderer.current?.setDaylightBalance(scale)} />}
       {status === 'loading' && <p role="status">3B model yükleniyor…</p>}
       {status === 'error' && <p role="alert">3B görünüm bu cihazda açılamadı. Haritadaki çizimler kullanılabilir.</p>}
       {status === 'ready' && <p className="hint">Döndürmek için sürükle. Yakınlaştırmak için iki parmağını veya fare tekerleğini kullan.</p>}

@@ -2504,3 +2504,10 @@ html, body, #root, .game-screen {
   .game-screen .surprise-marker { top: calc(var(--hud-bottom, 4.7rem) + 49px); }
   .game-screen:not(.tool-select) .surprise-marker { display: none; }
 }
+
+.daylight-match { padding: .6rem 0; }
+.daylight-match summary, .daylight-samples canvas { cursor: pointer; }
+.daylight-samples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: .5rem; }
+.daylight-samples figure { margin: .5rem 0; }
+.daylight-samples canvas { display: block; width: 100%; height: auto; cursor: crosshair; }
+.daylight-match button { margin: .2rem; }
