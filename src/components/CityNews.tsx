@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import type { BuildingInstance, GameState } from '../game/core/types';
 import { calendar } from '../game/core/time';
 import { defOf, specOf } from '../game/data/buildings';
@@ -58,7 +58,7 @@ export function CityWork({ game }: { game: GameState }) {
   );
 }
 
-export function CityNews({ game }: { game: GameState }) {
+export const CityNews = memo(function CityNews({ game }: { game: GameState }) {
   const { openPanel, focusOn } = useApp.getState();
   const [expanded, setExpanded] = useState(true);
   const events = game.eventLog.slice(-2).reverse();
@@ -89,4 +89,4 @@ export function CityNews({ game }: { game: GameState }) {
       )}
     </aside>
   );
-}
+});

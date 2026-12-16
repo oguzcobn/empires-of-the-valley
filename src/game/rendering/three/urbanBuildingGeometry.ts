@@ -34,13 +34,16 @@ function urbanMaterial(id: UrbanMaterial): THREE.MeshStandardMaterial {
 }
 
 function roofGeometry(w: number, h: number, d: number, fullRidge: boolean): THREE.BufferGeometry {
-  const x = w / 2, z = d / 2;
+  const rotated = d > w;
+  const rw = rotated ? d : w, rd = rotated ? w : d;
+  const x = rw / 2, z = rd / 2;
   const ridge = x * (fullRidge ? 1 : 0.45);
   const points = [[-x, 0, -z], [x, 0, -z], [x, 0, z], [-x, 0, z], [-ridge, h, 0], [ridge, h, 0]];
   const triangles = [0,4,1, 1,4,5, 1,5,2, 2,5,3, 3,5,4, 3,4,0];
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(triangles.flatMap(i => points[i]!), 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute(triangles.flatMap(i => [(points[i]![0]! + x) / w, (points[i]![2]! + z) / d]), 2));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(triangles.flatMap(i => [(points[i]![0]! + x) / rw, (points[i]![2]! + z) / rd]), 2));
+  if (rotated) geo.rotateY(Math.PI / 2);
   geo.computeVertexNormals();
   return geo;
 }

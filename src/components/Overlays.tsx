@@ -254,7 +254,7 @@ export function PerfOverlay(): ReactElement | null {
   const stats = getRenderer()?.getStats();
   return (
     <pre className="perf" data-testid="perf">
-      {`FPS ${stats?.fps ?? '-'}\ntick ${tickMs.toFixed(2)} ms\n${t('perf.buildings')} ${stats?.buildings ?? 0}\n${t('perf.props')} ${stats?.props ?? 0}\n${t('perf.walkers')} ${stats?.walkers ?? 0}\n${t('perf.particles')} ${stats?.particles ?? 0}`}
+      {`FPS ${stats?.fps ?? '-'}\ntick ${tickMs.toFixed(2)} ms\n${t('perf.buildings')} ${stats?.buildings ?? 0} (cache ${stats?.cachedBodies ?? 0})\n${t('perf.props')} ${stats?.props ?? 0} · tex ${stats?.textures ?? 0}\n${t('perf.walkers')} ${stats?.walkers ?? 0}\n${t('perf.particles')} ${stats?.particles ?? 0}`}
     </pre>
   );
 }

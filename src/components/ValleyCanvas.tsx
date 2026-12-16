@@ -81,7 +81,7 @@ export function ValleyCanvas(): ReactElement {
     const opts = {
       resolution: quality === 'low' ? 1 : quality === 'medium' ? 1.5 : quality === 'high' ? 2 : 2.5,
       antialias: quality !== 'low',
-      cacheBodies: quality === 'low' || quality === 'medium',
+      cacheBodies: quality !== 'ultra',
       rotation,
       // keep looking at the same spot when the camera turns or the renderer is rebuilt
       camera: current?.getCamera() ?? null,

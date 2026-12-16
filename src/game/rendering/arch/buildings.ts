@@ -418,15 +418,17 @@ function house(ctx: DrawCtx, look: BuildingLook, style: ArchitectureStyle, level
     const frontFace = faceL(u0, u1, v1);
     const rearFace = faceR(v0, v1, u1);
     const floorCount = Math.min(look.floors - 1, 6);
-    for (let floor = 1; floor <= floorCount; floor++) {
-      const z = floor * FLOOR_H + 0.7;
-      // Blue-tinted glazed balcony screens, separated by slim mullions.
-      quad(ctx, frontFace, u0 + 0.13, u1 - 0.13, z, z + 4.2, facade.glazing, 0.62);
-      line(ctx, fp(frontFace, u0 + 0.13, z + 4.2), fp(frontFace, u1 - 0.13, z + 4.2), 0xe5e9e5, 0.9);
-      if (ctx.detail === 2) {
-        for (let i = 1; i < facade.panels; i++) {
-          const u = u0 + 0.13 + ((u1 - u0 - 0.26) * i) / facade.panels;
-          line(ctx, fp(frontFace, u, z), fp(frontFace, u, z + 4.2), 0xe5e9e5, 0.65);
+    if (look.balcony !== 'cumba') {
+      for (let floor = 1; floor <= floorCount; floor++) {
+        const z = floor * FLOOR_H + 0.7;
+        // Blue-tinted glazed balcony screens, separated by slim mullions.
+        quad(ctx, frontFace, u0 + 0.13, u1 - 0.13, z, z + 4.2, facade.glazing, 0.62);
+        line(ctx, fp(frontFace, u0 + 0.13, z + 4.2), fp(frontFace, u1 - 0.13, z + 4.2), 0xe5e9e5, 0.9);
+        if (ctx.detail === 2) {
+          for (let i = 1; i < facade.panels; i++) {
+            const u = u0 + 0.13 + ((u1 - u0 - 0.26) * i) / facade.panels;
+            line(ctx, fp(frontFace, u, z), fp(frontFace, u, z + 4.2), 0xe5e9e5, 0.65);
+          }
         }
       }
     }
@@ -451,13 +453,8 @@ function townCenter(ctx: DrawCtx, look: BuildingLook, style: ArchitectureStyle, 
   }
   const flag = CULTURES[style].flag;
   if (style === 'scottish') {
-    // tolbooth: steeple at the back, harled hall with crow-stepped gables, mercat cross in front
+    // tolbooth: steeple & mercat cross at the back, harled hall with crow-stepped gables in front
     const top = tower(ctx, look, style, 0.22, 0.22, 0.42, level >= 2 ? 62 : 52, true);
-    shadowFor(ctx, 0.2, 0.85, 1.85, 1.75, 30);
-    mass(ctx, look, 0.62, 0.9, 1.85, 1.72, { axis: 'u', door: 'L', doorT: 1.24, spacing: 0.26 });
-    const flagAt = P(0.43, 0.43, top);
-    drawFlagPole(ctx, flagAt, flag, 0);
-    // mercat cross: stepped base, shaft and unicorn-style finial (original simplified form)
     const cu = 1.45;
     const cv = 0.42;
     box(ctx, cu - 0.14, cv - 0.14, cu + 0.14, cv + 0.14, 0, 2.5, STONE.granite);
@@ -465,6 +462,10 @@ function townCenter(ctx: DrawCtx, look: BuildingLook, style: ArchitectureStyle, 
     box(ctx, cu - 0.025, cv - 0.025, cu + 0.025, cv + 0.025, 5, 22, STONE.sandstone);
     const c = P(cu, cv, 24);
     ctx.g.circle(c[0], c[1], 2.2).fill(0xe7e2d6);
+    shadowFor(ctx, 0.2, 0.85, 1.85, 1.75, 30);
+    mass(ctx, look, 0.62, 0.9, 1.85, 1.72, { axis: 'u', door: 'L', doorT: 1.24, spacing: 0.26 });
+    const flagAt = P(0.43, 0.43, top);
+    drawFlagPole(ctx, flagAt, flag, 0);
   } else {
     // fountain (şadırvan) and clock tower stand in front of the konak's left end: draw them first
     const cu = 0.5;
@@ -792,8 +793,8 @@ function civicBuilding(ctx: DrawCtx, id: 'mosque' | 'church' | 'theatre' | 'cine
     drawTurret(ctx, 1.67, 0.32, 0, scottish ? 36 : 43, 0.12, 0xd8c8aa, ROOF_HEX.lead);
   } else if (id === 'church') {
     mass(ctx, { ...stone, roofMaterial: 'slate', door: 'arched' }, 0.22, 0.22, 1.48, 1.74, { roof: scottish ? 'crow_step' : 'gable', windows: 'arched' });
-    mass(ctx, { ...stone, floors: 2, roofMaterial: 'slate' }, 1.08, 0.95, 1.69, 1.62, { roof: 'pyramid', windows: 'arched' });
-    const [x, y] = P(1.39, 1.28, 46);
+    const { roof: bellRoof } = mass(ctx, { ...stone, floors: 2, roofMaterial: 'slate' }, 1.08, 0.95, 1.69, 1.62, { roof: 'pyramid', windows: 'arched' });
+    const [x, y] = P(1.39, 1.28, bellRoof.ridgeZ + 5);
     line(ctx, [x, y + 5], [x, y - 3], 0xc9a35b, 1.3);
     line(ctx, [x - 3, y], [x + 3, y], 0xc9a35b, 1.3);
   } else {
@@ -836,13 +837,14 @@ function watchtower(ctx: DrawCtx, look: BuildingLook, style: ArchitectureStyle):
   box(ctx, 0.2, 0.2, 0.8, 0.8, h, h + 2, shade(wallColor, 1.05));
   for (const f of [faceL(0.2, 0.8, 0.8), faceR(0.2, 0.8, 0.8)])
     for (let i = 0; i < 5; i += 2) quad(ctx, f, f.a + (0.6 * i) / 5, f.a + (0.6 * (i + 1)) / 5, h + 2, h + 5, shade(wallColor, f.light));
-  if (style === 'scottish') {
-    drawRoof(ctx, { u0: 0.3, v0: 0.3, u1: 0.7, v1: 0.7, z: h + 2 }, 'pyramid', 'slate', wallColor, { pitch: 40, overhang: 0 });
-    if (look.tower === 'turret') drawTurret(ctx, 0.78, 0.78, h - 6, h + 6, 0.07, wallColor, ROOF_HEX.slate);
-  } else {
-    drawRoof(ctx, { u0: 0.3, v0: 0.3, u1: 0.7, v1: 0.7, z: h + 2 }, 'pyramid', 'lead', wallColor, { pitch: 46, overhang: 0 });
+  const roof =
+    style === 'scottish'
+      ? drawRoof(ctx, { u0: 0.3, v0: 0.3, u1: 0.7, v1: 0.7, z: h + 2 }, 'pyramid', 'slate', wallColor, { pitch: 40, overhang: 0 })
+      : drawRoof(ctx, { u0: 0.3, v0: 0.3, u1: 0.7, v1: 0.7, z: h + 2 }, 'pyramid', 'lead', wallColor, { pitch: 46, overhang: 0 });
+  if (style === 'scottish' && look.tower === 'turret') {
+    drawTurret(ctx, 0.78, 0.78, h - 6, h + 6, 0.07, wallColor, ROOF_HEX.slate);
   }
-  drawFlagPole(ctx, P(0.5, 0.5, h + 16), CULTURES[style].flag, 2);
+  drawFlagPole(ctx, P(0.5, 0.5, roof.ridgeZ), CULTURES[style].flag, 2);
 }
 
 function shipyard(ctx: DrawCtx, look: BuildingLook, level: number): void {

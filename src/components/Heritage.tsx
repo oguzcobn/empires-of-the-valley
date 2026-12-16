@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { Graphics } from 'pixi.js';
 import { useApp } from '../app/store';
@@ -19,7 +19,10 @@ import { shipwrightHours, tourismReport } from '../game/systems/tourism';
 import { fmtAmount, fmtRate, t, tm } from '../i18n';
 import type { TKey } from '../i18n';
 import { Bar, CostList, Row } from './common';
-import { MonumentViewer } from './MonumentViewer';
+
+const MonumentViewer = lazy(() =>
+  import('./MonumentViewer').then((m) => ({ default: m.MonumentViewer })),
+);
 
 function Sprite({ entry, alt }: { entry: AtlasEntry; alt: string }): ReactElement {
   const [url, setUrl] = useState<string | null>(null);
@@ -64,8 +67,16 @@ export function AtlasPanel({ game }: { game: GameState | null }): ReactElement {
           {showModels === 'urban' ? 'Bina görünümünü kapat' : '9 şehir binasını 3B incele'}
         </button>
       </div>
-      {showModels && <MonumentViewer key={showModels} urban={showModels === 'urban'}
-        initialBuilding={showModels === 'urban' ? urbanId : undefined} style={building?.style ?? game?.culture} />}
+      {showModels && (
+        <Suspense fallback={<p className="hint" role="status">3B inceleyici yükleniyor…</p>}>
+          <MonumentViewer
+            key={showModels}
+            urban={showModels === 'urban'}
+            initialBuilding={showModels === 'urban' ? urbanId : undefined}
+            style={building?.style ?? game?.culture}
+          />
+        </Suspense>
+      )}
       <div className="segmented" role="tablist">
         {(['scottish', 'turkish'] as const).map((c) => (
           <button

@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import type { ReactElement } from 'react';
 import { useApp } from '../app/store';
 import { calendar, clockHour } from '../game/core/time';
@@ -26,7 +26,7 @@ const SPEEDS: { speed: GameSpeed; label: string; key: string }[] = [
   { speed: 4, label: '4×', key: '3' },
 ];
 
-export function TopHud({ game }: { game: GameState }): ReactElement {
+export const TopHud = memo(function TopHud({ game }: { game: GameState }): ReactElement {
   const dispatch = useApp((s) => s.dispatch);
   const openPanel = useApp((s) => s.openPanel);
   const p = homeProvince(game);
@@ -119,4 +119,4 @@ export function TopHud({ game }: { game: GameState }): ReactElement {
       </div>
     </header>
   );
-}
+});

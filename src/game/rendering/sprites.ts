@@ -99,7 +99,7 @@ export function drawRocks(g: Graphics, variant: number, rich: boolean): void {
   rock(-1, 6, 6, 5, 0xb5bac0);
 }
 
-/** Neighbour heights needed to draw a tile's visible cliff faces (front-left, front-right). */
+/** Neighbour heights needed to draw a tile's visible cliff faces (front-left, front-right) and depth shading. */
 export interface TileContext {
   height: number;
   /** Height of the tile in front-left (x, y+1); -1 = map edge. */
@@ -108,6 +108,16 @@ export interface TileContext {
   frontRight: number;
   /** Streets or buildings on or below the step: draw a stone retaining wall instead of earth. */
   urban?: boolean;
+  /** Higher neighbour behind-left (x-1, y) or behind-right (x, y-1) casts subtle base AO shadow. */
+  backLeftHigher?: boolean;
+  backRightHigher?: boolean;
+  /** Shoreline edges touching land/sand (for shallow turquoise coastal water rim). */
+  coastNegX?: boolean;
+  coastNegY?: boolean;
+  coastPosX?: boolean;
+  coastPosY?: boolean;
+  /** Distance from shore: 0 = shoreline shallow, 1 = mid-coastal, 2 = deep open water. */
+  waterDepth?: number;
 }
 
 const LEVEL = 12;
@@ -175,8 +185,12 @@ export function drawGroundTile(
   let color = grass;
   if (terrain === 'fertile') color = pal.fertile;
   else if (terrain === 'sand') color = pal.sand;
-  else if (terrain === 'water') color = pal.water;
-  else if (terrain === 'lake') color = shade(pal.water, 0.9);
+  else if (terrain === 'water' || terrain === 'lake') {
+    const baseWater = terrain === 'lake' ? shade(pal.water, 0.94) : pal.water;
+    const depth = ctx.waterDepth ?? 1;
+    // Depth-aware natural marine palette: crystal turquoise shore -> vibrant mid teal -> deep ocean sapphire
+    color = depth === 0 ? shade(baseWater, 1.12) : depth >= 2 ? shade(baseWater, 0.84) : baseWater;
+  }
   else if (terrain === 'stone') color = shade(grass, 0.94);
   else if (terrain === 'forest') color = shade(grass, 0.9 - h * 0.02);
   else if (terrain === 'hill') color = shade(grass, 0.96 - h * 0.03);
@@ -184,6 +198,50 @@ export function drawGroundTile(
   else if (terrain === 'mountain') color = pal.snow ? 0xdce3e8 : 0x787368;
   else if (terrain === 'terrace') color = pal.snow ? 0xe4e8ea : shade(pal.fertile, 1.08);
   g.poly(diamond).fill(color);
+
+  // Multi-layered realistic water depth shading, subtle seabed glow & translucent coastal shallows
+  if (detail >= 1 && (terrain === 'water' || terrain === 'lake')) {
+    const depth = ctx.waterDepth ?? 1;
+    const shallowOuter = pal.snow ? 0xb4dae8 : 0x62c7dc;
+    const shallowInner = pal.snow ? 0xd4edf5 : 0xa5e4ee;
+    const sandBed = pal.snow ? 0xd2dce0 : 0xdccaa2;
+    // Subtle underwater current / depth variation bands across open water
+    if (depth >= 1) {
+      const bandCol = depth >= 2 ? shade(color, 0.88) : shade(color, 1.07);
+      g.ellipse(ox + ((variant % 3) - 1) * 5, oy + 16 + ((x + y) % 2 ? 2 : -2), 18, 6.5)
+        .fill({ color: bandCol, alpha: 0.24 });
+    }
+    if (ctx.coastNegX) {
+      g.poly([ox - 32, oy + 16, ox, oy, ox, oy + 10.5, ox - 11, oy + 16]).fill({ color: shallowOuter, alpha: 0.32 });
+      g.poly([ox - 32, oy + 16, ox, oy, ox, oy + 5.5, ox - 21, oy + 16]).fill({ color: shallowInner, alpha: 0.36 });
+      g.poly([ox - 32, oy + 16, ox, oy, ox, oy + 2.2, ox - 27.5, oy + 16]).fill({ color: sandBed, alpha: 0.28 });
+    }
+    if (ctx.coastNegY) {
+      g.poly([ox, oy, ox + 32, oy + 16, ox + 11, oy + 16, ox, oy + 10.5]).fill({ color: shallowOuter, alpha: 0.32 });
+      g.poly([ox, oy, ox + 32, oy + 16, ox + 21, oy + 16, ox, oy + 5.5]).fill({ color: shallowInner, alpha: 0.36 });
+      g.poly([ox, oy, ox + 32, oy + 16, ox + 27.5, oy + 16, ox, oy + 2.2]).fill({ color: sandBed, alpha: 0.28 });
+    }
+    if (ctx.coastPosX) {
+      g.poly([ox + 32, oy + 16, ox, oy + 32, ox, oy + 22, ox + 12, oy + 16]).fill({ color: shallowOuter, alpha: 0.26 });
+      g.poly([ox + 32, oy + 16, ox, oy + 32, ox, oy + 26.8, ox + 21.5, oy + 16]).fill({ color: shallowInner, alpha: 0.3 });
+      g.poly([ox + 32, oy + 16, ox, oy + 32, ox, oy + 29.8, ox + 27.5, oy + 16]).fill({ color: sandBed, alpha: 0.22 });
+    }
+    if (ctx.coastPosY) {
+      g.poly([ox - 32, oy + 16, ox, oy + 32, ox, oy + 22, ox - 12, oy + 16]).fill({ color: shallowOuter, alpha: 0.26 });
+      g.poly([ox - 32, oy + 16, ox, oy + 32, ox, oy + 26.8, ox - 21.5, oy + 16]).fill({ color: shallowInner, alpha: 0.3 });
+      g.poly([ox - 32, oy + 16, ox, oy + 32, ox, oy + 29.8, ox - 27.5, oy + 16]).fill({ color: sandBed, alpha: 0.22 });
+    }
+  }
+
+  // Contact ambient-occlusion shadow strip where a raised cliff/retaining wall meets lower ground.
+  if (detail >= 1 && terrain !== 'water' && terrain !== 'lake') {
+    if (ctx.backLeftHigher) {
+      g.poly([ox - 32, oy + 16, ox, oy, ox, oy + 5.5, ox - 21, oy + 16]).fill({ color: 0x182418, alpha: 0.14 });
+    }
+    if (ctx.backRightHigher) {
+      g.poly([ox, oy, ox + 32, oy + 16, ox + 21, oy + 16, ox, oy + 5.5]).fill({ color: 0x182418, alpha: 0.18 });
+    }
+  }
 
   if (terrain === 'fertile' || terrain === 'terrace') {
     for (let i = 1; i <= 3; i++) {
@@ -455,27 +513,35 @@ function drawRoad(
   }
 }
 
-/** Tiny pseudo-3D citizen with arms, legs, face and side-lit clothing. */
+/** Realistic pseudo-3D citizen with tailored clothing, articulated limbs, hairstyle and facial shading. */
 export function drawVillager(g: Graphics, color: number, variant = 0): void {
-  const skin = [0xeab995, 0xc78a63, 0xf1ccac, 0x9b654a][Math.abs(variant) % 4]!;
-  const hair = [0x372a24, 0x765238, 0xc49a54, 0x252a30][Math.abs(variant + 1) % 4]!;
+  const skin = [0xf0c7a6, 0xd89f78, 0xe8b894, 0x9b654a][Math.abs(variant) % 4]!;
+  const hair = [0x2b221e, 0x6b492e, 0xb88b4a, 0x1f242c][Math.abs(variant + 1) % 4]!;
+  const trouser = [0x333c48, 0x454a52, 0x4e4135, 0x2b313a][Math.abs(variant) % 4]!;
   const sway = (variant % 3) - 1;
-  g.ellipse(0.5, 0, 4.6, 2.1).fill({ color: COLORS.shadow, alpha: 0.24 });
-  // Legs and projecting shoes give the figure actual depth cues.
-  g.roundRect(-2.6, -4.2, 2, 4, 0.55).fill(0x444c57);
-  g.roundRect(0.7, -4.2, 2, 4, 0.55).fill(0x323944);
-  g.ellipse(-1.5, -0.5, 1.4, 0.8).fill(0x302b29);
-  g.ellipse(2, -0.5, 1.4, 0.8).fill(0x302b29);
-  // Coat with separate lit front and darker side panel.
-  g.roundRect(-3.5, -10.4, 7, 7.5, 1.6).fill({ color });
-  g.poly([0.4, -10.4, 3.5, -9.4, 3.5, -3.1, 0.4, -3.1]).fill({ color: 0x222f38, alpha: 0.2 });
-  g.moveTo(-3, -9.5).lineTo(-4.1, -5.5 + sway).stroke({ color: skin, width: 1.8, cap: 'round' });
-  g.moveTo(3, -9.5).lineTo(4.1, -5.5 - sway).stroke({ color: skin, width: 1.8, cap: 'round' });
-  g.ellipse(0, -12.3, 3, 3.6).fill({ color: skin });
-  g.ellipse(-0.7, -14, 2.7, 1.4).fill({ color: hair });
-  g.circle(1, -12.4, 0.35).fill(0x403229);
-  g.circle(-1, -12.4, 0.35).fill(0x403229);
-  g.moveTo(-0.6, -11.2).lineTo(0.6, -11.2).stroke({ color: 0x864f44, width: 0.45 });
+  g.ellipse(0.4, 0.2, 4.6, 1.9).fill({ color: COLORS.shadow, alpha: 0.26 });
+  // Tapered trousers & shoes with light sole
+  g.moveTo(-1.5, -4.6).lineTo(-1.7, -0.7).stroke({ color: trouser, width: 2.0, cap: 'round' });
+  g.moveTo(1.5, -4.6).lineTo(1.7, -0.7).stroke({ color: shade(trouser, 0.8), width: 2.0, cap: 'round' });
+  g.ellipse(-1.4, -0.4, 1.5, 0.72).fill(0x2b2522);
+  g.ellipse(2.0, -0.4, 1.5, 0.72).fill(0x2b2522);
+  // Tailored coat with waist taper, collar, belt & side shading
+  g.poly([-3.3, -4.2, 3.3, -4.2, 2.8, -7.2, 3.4, -10.6, -3.4, -10.6, -2.8, -7.2]).fill({ color });
+  g.poly([0.4, -4.2, 3.3, -4.2, 2.8, -7.2, 3.4, -10.6, 0.5, -10.6]).fill({ color: 0x141d26, alpha: 0.22 });
+  g.poly([-1.1, -10.6, 1.1, -10.6, 0, -8.8]).fill(0xf0f2f4);
+  g.moveTo(-2.8, -6.9).lineTo(2.8, -6.9).stroke({ color: 0x29231f, width: 0.8 });
+  // Articulated arms with sleeves & skin hands
+  g.moveTo(-3.1, -9.8).lineTo(-4.0, -6.2 + sway).stroke({ color: shade(color, 0.9), width: 1.6, cap: 'round' });
+  g.circle(-4.1, -5.8 + sway, 0.75).fill(skin);
+  g.moveTo(3.1, -9.8).lineTo(4.0, -6.2 - sway).stroke({ color: shade(color, 0.8), width: 1.6, cap: 'round' });
+  g.circle(4.1, -5.8 - sway, 0.75).fill(skin);
+  // Neck, sculpted head, hairstyle & features
+  g.rect(-0.8, -11.4, 1.6, 1.1).fill(shade(skin, 0.88));
+  g.ellipse(0, -13.0, 2.6, 3.1).fill({ color: skin });
+  g.ellipse(-0.4, -14.8, 2.75, 1.55).fill({ color: hair });
+  g.circle(1.0, -13.1, 0.36).fill(0x2a1f1a);
+  g.circle(-0.8, -13.1, 0.36).fill(0x2a1f1a);
+  g.moveTo(-0.5, -11.8).lineTo(0.7, -11.8).stroke({ color: 0x8a5246, width: 0.42, cap: 'round' });
 }
 
 /**
@@ -502,54 +568,119 @@ export function drawCart(g: Graphics, load: number, dx = 1, dy = 0): void {
   g.moveTo(a[0]!, a[1]!).lineTo(b[0]!, b[1]!).stroke({ color: shade(load, 0.6), width: 0.6 });
 }
 
-/** Small vessels for the lake and river: fishing boat, cargo ship or yacht, with water wake. */
+/** Realistic vessels for the sea, lake and river: fishing trawler, container ship or luxury yacht, with layered wakes. */
 export function drawBoat(g: Graphics, kind: 'fishing' | 'cargo' | 'yacht'): void {
-  // V-shaped water wake foam trailing behind the vessel
-  g.moveTo(-8, 0).lineTo(-19, -3.5).stroke({ color: 0xe8f7fb, width: 1.6, alpha: 0.58 });
-  g.moveTo(-8, 1).lineTo(-18, 4.2).stroke({ color: 0xe8f7fb, width: 1.6, alpha: 0.58 });
-  g.ellipse(-12, 0.6, 5.5, 1.8).fill({ color: 0xd9f2f9, alpha: 0.36 });
-  g.ellipse(0, 1, 9.5, 3.2).fill({ color: 0x1b3a55, alpha: 0.26 });
+  // Multi-layered V-shaped foaming wake trailing cleanly behind the stern
+  g.poly([-7, -0.8, -24, -5.8, -22, -2.5, -10, 0.4]).fill({ color: 0xe6f7fc, alpha: 0.28 });
+  g.poly([-7, 1.4, -23, 6.2, -21, 3.0, -10, 0.8]).fill({ color: 0xe6f7fc, alpha: 0.28 });
+  g.moveTo(-7.5, -0.4).lineTo(-22, -4.8).stroke({ color: 0xf4fcff, width: 1.4, alpha: 0.65 });
+  g.moveTo(-7.5, 1.2).lineTo(-21, 5.2).stroke({ color: 0xf4fcff, width: 1.4, alpha: 0.65 });
+  g.ellipse(-12.5, 0.5, 6.5, 1.9).fill({ color: 0xdff4fa, alpha: 0.36 });
+  // Deep hull reflection shadow on the water
+  g.ellipse(0.5, 2.2, kind === 'cargo' ? 13 : 10.5, 3.6).fill({ color: 0x102a40, alpha: 0.32 });
+
   if (kind === 'yacht') {
-    g.poly([-10, -2, 11, -2, 7.5, 2.4, -7.5, 2.4]).fill(0xf6f6f4);
-    g.poly([-9, 0.4, 9.5, 0.4, 7.5, 2.4, -7.5, 2.4]).fill(0xd9e1e6);
-    g.roundRect(-3.5, -5.5, 7, 3.5, 1).fill(0xe4eaee);
-    g.rect(-1.8, -4.8, 3.6, 1.6).fill(0x2b4256);
-    g.moveTo(0.5, -5.5).lineTo(0.5, -21).stroke({ color: 0x8a8f94, width: 1.1 });
-    g.poly([1.2, -20, 1.2, -6, 9.5, -6]).fill(0xffffff);
-    g.poly([-0.2, -18, -0.2, -6, -6.5, -6]).fill(0xf2f4f7);
+    // Sleek sculpted white hull with navy boot-top waterline & teak deck
+    g.poly([-11, -2.4, 12.5, -2.4, 9.2, 2.5, -8.5, 2.5]).fill(0xf7f8f6);
+    g.poly([-9.8, 0.8, 10.6, 0.8, 9.2, 2.5, -8.5, 2.5]).fill(0x25496d);
+    g.moveTo(-10.2, 0.6).lineTo(11.0, 0.6).stroke({ color: 0xc9a04a, width: 0.65 });
+    // Teak foredeck & sculpted cabin coachroof with tinted portholes
+    g.poly([-7.5, -2.4, 9.5, -2.4, 6.5, -3.5, -6.0, -3.5]).fill(0xc49c68);
+    g.poly([-4.8, -3.4, 4.4, -3.4, 2.6, -6.2, -4.0, -6.2]).fill(0xedf1f4);
+    g.poly([-2.4, -5.6, 2.8, -5.6, 3.6, -4.0, -2.4, -4.0]).fill(0x223c52);
+    g.moveTo(-2.0, -5.3).lineTo(2.4, -5.3).stroke({ color: 0x90c4e2, width: 0.5, alpha: 0.7 });
+    // Mast, boom, stays & billowing shaded sails
+    g.moveTo(0.2, -6.0).lineTo(0.2, -23.5).stroke({ color: 0x868d94, width: 1.15 });
+    g.moveTo(0.2, -23.2).lineTo(11.4, -2.5).stroke({ color: 0x9aa4ae, width: 0.45, alpha: 0.75 });
+    g.moveTo(0.2, -23.2).lineTo(-9.2, -2.5).stroke({ color: 0x9aa4ae, width: 0.45, alpha: 0.75 });
+    g.moveTo(0.2, -6.8).lineTo(-7.8, -6.8).stroke({ color: 0x767d84, width: 0.9 });
+    // Mainsail (billowed) + jib sail with sunlight & shadow folds
+    g.poly([0.8, -22.2, 10.6, -5.4, 5.2, -5.8, 0.8, -6.2]).fill(0xffffff);
+    g.poly([0.8, -22.2, 6.2, -13.0, 4.4, -5.9, 0.8, -6.2]).fill({ color: 0xdbe6f0, alpha: 0.45 });
+    g.poly([-0.4, -20.5, -0.4, -6.8, -7.8, -6.8, -4.6, -13.2]).fill(0xf3f6f9);
+    // Tiny red masthead pennant
+    g.poly([0.2, -23.5, 3.2, -22.8, 0.2, -22.0]).fill(0xc93b34);
     return;
   }
+
   if (kind === 'cargo') {
-    g.poly([-12, -3.2, 12.5, -3.2, 9.2, 2.5, -9.5, 2.5]).fill(0x7b1e3a);
-    g.poly([-11, 0.5, 10.5, 0.5, 9.2, 2.5, -9.5, 2.5]).fill(0x4d1424);
-    g.rect(-8, -7.5, 5, 4.3).fill(0xc98b3a);
-    g.rect(-2.2, -7.5, 5, 4.3).fill(0x3d7fb5);
-    g.rect(3.6, -7.5, 3.5, 4.3).fill(0x4f9a65);
-    g.rect(-10, -10.5, 4.2, 7.2).fill(0xe8e4dc);
-    g.rect(-9.2, -9.6, 2.6, 1.6).fill(0x2b4256);
-    g.rect(-8.6, -12.6, 1.4, 2.2).fill(0xc94a3a);
+    // Deep-draft cargo vessel with red anti-fouling lower hull & dark upper freeboard
+    g.poly([-14.5, -3.5, 15.0, -3.5, 11.4, 2.8, -11.5, 2.8]).fill(0x283542);
+    g.poly([-12.8, 0.6, 12.8, 0.6, 11.4, 2.8, -11.5, 2.8]).fill(0x88242c);
+    g.moveTo(-13.8, -3.5).lineTo(14.5, -3.5).stroke({ color: 0xd6dce2, width: 0.8 });
+    // Stacked corrugated shipping containers with shaded ends
+    const drawContainer = (cx: number, cy: number, cw: number, ch: number, col: number): void => {
+      g.rect(cx, cy, cw, ch).fill(col);
+      g.rect(cx + cw * 0.65, cy, cw * 0.35, ch).fill(shade(col, 0.78));
+      g.rect(cx, cy, cw, 0.75).fill(shade(col, 1.18));
+    };
+    drawContainer(-7.8, -7.6, 5.4, 4.1, 0xc76d34);
+    drawContainer(-2.0, -7.6, 5.4, 4.1, 0x3576ad);
+    drawContainer(3.8, -7.6, 4.8, 4.1, 0x3d8a5c);
+    drawContainer(-5.5, -10.8, 5.2, 3.2, 0xc99c36);
+    drawContainer(0.2, -10.8, 5.0, 3.2, 0xa83c3c);
+    // Aft superstructure bridge, radar mast & funnel
+    g.rect(-12.6, -12.8, 4.6, 9.3).fill(0xedeae2);
+    g.rect(-12.6, -12.8, 1.4, 9.3).fill(0xd0cbc0);
+    g.rect(-11.8, -11.8, 3.2, 1.8).fill(0x20384c);
+    g.rect(-11.0, -15.4, 1.8, 2.8).fill(0xc94234);
+    g.rect(-11.0, -15.4, 1.8, 0.8).fill(0x24282d);
+    g.moveTo(-10.0, -12.8).lineTo(-10.0, -17.2).stroke({ color: 0x767f88, width: 0.7 });
     return;
   }
-  g.poly([-7.5, -2.2, 8, -2.2, 5.5, 2.2, -5.5, 2.2]).fill(0x8a5a36);
-  g.rect(-4.2, -4.8, 3.8, 2.6).fill(0x6a8a9a);
-  g.moveTo(0, -2.2).lineTo(0, -14).stroke({ color: 0x5a3b22, width: 1.1 });
-  g.poly([0.8, -13, 0.8, -3, 6.8, -3]).fill(0xe8dcc0);
+
+  // Traditional coastal wooden fishing boat / trawler with wheelhouse, mast & nets
+  g.poly([-9.2, -2.5, 10.2, -2.5, 7.2, 2.4, -7.0, 2.4]).fill(0x2c5c78);
+  g.poly([-8.2, 0.4, 8.6, 0.4, 7.2, 2.4, -7.0, 2.4]).fill(0x8e3a2c);
+  g.moveTo(-8.8, -2.4).lineTo(9.8, -2.4).stroke({ color: 0xf0ece2, width: 0.9 });
+  // Wooden gunwale & deck wheelhouse
+  g.roundRect(-5.6, -6.8, 4.8, 4.4, 0.8).fill(0xede9df);
+  g.rect(-4.6, -6.0, 2.8, 1.7).fill(0x243e54);
+  g.rect(-6.0, -7.2, 5.6, 0.7).fill(0x3a6a84);
+  // Mast, boom & rolled fishing net on stern
+  g.moveTo(0.4, -2.5).lineTo(0.4, -14.8).stroke({ color: 0x6b4728, width: 1.1 });
+  g.moveTo(0.4, -12.8).lineTo(6.8, -7.2).stroke({ color: 0x805734, width: 0.85 });
+  g.poly([1.0, -13.6, 1.0, -3.5, 7.4, -3.5]).fill(0xefe3c6);
+  g.ellipse(4.8, -2.6, 2.4, 1.1).fill(0x526b5c); // coiled fishing net
 }
 
-/** Seagull / bird flying over the valley with wing-flapping phase and soft ground shadow. */
+/** Realistic gull / coastal bird in flight with sculpted feathered wings, grey mantle, tail & soft ground shadow. */
 export function drawBird(g: Graphics, flap: number): void {
   g.clear();
-  const w = Math.sin(flap) * 4.2;
-  // Soft shadow cast on the ground below
-  g.ellipse(2, 26, 4.5, 2).fill({ color: COLORS.shadow, alpha: 0.16 });
-  // Left & right wings
-  g.moveTo(-6.5, -w)
-    .quadraticCurveTo(-2.5, -1.8 - w * 0.35, 0, 0)
-    .quadraticCurveTo(2.5, -1.8 - w * 0.35, 6.5, -w)
-    .stroke({ color: 0xf7f9fb, width: 2.1, cap: 'round' });
-  g.moveTo(-6.5, -w).lineTo(-7.8, -w + 0.8).stroke({ color: 0x364352, width: 1.6, cap: 'round' });
-  g.moveTo(6.5, -w).lineTo(7.8, -w + 0.8).stroke({ color: 0x364352, width: 1.6, cap: 'round' });
-  // Body & beak
-  g.ellipse(0, 0, 2.3, 1.2).fill(0xfdfefe);
-  g.circle(2.4, -0.2, 0.7).fill(0xe8b931);
+  const up = Math.sin(flap);
+  const inner = up * 2.2;
+  const tip = up * 5.2;
+  // Soft shadow cast on the valley below
+  g.ellipse(2.5, 28, 5.2 - Math.abs(up) * 1.4, 1.8).fill({ color: COLORS.shadow, alpha: 0.14 });
+  // Fan tail feathers
+  g.poly([-2.4, 0.2, -5.2, -1.1, -5.2, 1.3]).fill(0xedf2f6);
+  // Left & right wings (broad inner mantle + angled dark primary wingtips)
+  g.poly([
+    -0.8, -0.4,
+    -3.8, -1.8 - inner,
+    -7.4, -0.6 - tip,
+    -5.4, 1.0 - tip * 0.65,
+    -2.6, 0.8 - inner * 0.4,
+  ]).fill(0xd6dfe8);
+  g.poly([
+    -5.6, -1.1 - (inner + tip) * 0.5,
+    -8.4, -0.2 - tip,
+    -6.4, 1.0 - tip * 0.75,
+  ]).fill(0x34404e);
+  g.poly([
+    0.8, -0.4,
+    3.8, -1.8 - inner,
+    7.4, -0.6 - tip,
+    5.4, 1.0 - tip * 0.65,
+    2.6, 0.8 - inner * 0.4,
+  ]).fill(0xe4ebf2);
+  g.poly([
+    5.6, -1.1 - (inner + tip) * 0.5,
+    8.4, -0.2 - tip,
+    6.4, 1.0 - tip * 0.75,
+  ]).fill(0x34404e);
+  // Streamlined white gull body, head & golden beak
+  g.ellipse(0, 0.1, 3.0, 1.35).fill(0xfdfefe);
+  g.circle(2.8, -0.25, 1.05).fill(0xfdfefe);
+  g.poly([3.7, -0.45, 5.2, -0.1, 3.7, 0.25]).fill(0xeab52e);
 }

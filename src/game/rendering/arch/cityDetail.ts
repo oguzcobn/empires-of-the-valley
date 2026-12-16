@@ -218,9 +218,8 @@ function fireStation(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Arch
   }
   signBoard(ctx, L, 0.81, 17.2, 'İTFAİYE', 0xc8261f, WHITE, 1.2);
   // hose-drying tower with a beacon
-  const towerTop = scottish ? 50 : 46;
   const tower: BuildingLook = { ...hall, floors: 4 };
-  kit.mass(ctx, tower, 1.5, 0.12, 1.88, 0.62, { floors: 4, roof: 'flat', door: 'L', doorT: 1.69, windows: 'small', spacing: 0.4, chimneys: false, balcony: false });
+  const { zTop: towerTop } = kit.mass(ctx, tower, 1.5, 0.12, 1.88, 0.62, { floors: 4, roof: 'flat', door: 'L', doorT: 1.69, windows: 'small', spacing: 0.4, chimneys: false, balcony: false });
   box(ctx, 1.46, 0.08, 1.92, 0.66, towerTop, towerTop + 2.5, 0xe8e2d4);
   lamp(ctx, P(1.69, 0.37, towerTop + 4.5), 0xff2a1f, 1.8);
   if (P(1.69, 0.37, towerTop + 7)[1] < ctx.topY) ctx.topY = P(1.69, 0.37, towerTop + 7)[1];
@@ -362,15 +361,16 @@ function club(ctx: DrawCtx, style: ArchitectureStyle): void {
     }
     for (const u of [0.35, 0.65]) box(ctx, u, 0.2, u + 0.16, 0.36, h + 2.5, h + 12, 0x6f675a);
   } else {
-    // rooftop lounge under a canopy
-    for (const [u, v] of [[0.9, 0.3], [1.7, 0.3], [0.9, 1.0], [1.7, 1.0]] as const) line(ctx, P(u, v, h + 2.5), P(u, v, h + 11), 0x9b8a6a, 1);
-    poly(ctx, [P(0.86, 0.26, h + 11), P(1.74, 0.26, h + 11), P(1.74, 1.04, h + 11), P(0.86, 1.04, h + 11)], 0xe9dcc0, 0.95);
+    // rooftop lounge under a canopy: back posts -> couches -> front posts -> canopy
+    for (const [u, v] of [[0.9, 0.3], [1.7, 0.3]] as const) line(ctx, P(u, v, h + 2.5), P(u, v, h + 11), 0x9b8a6a, 1);
     for (const u of [1.05, 1.5]) box(ctx, u, 0.55, u + 0.16, 0.7, h + 2.5, h + 4.5, 0x5a4a6a);
+    for (const [u, v] of [[0.9, 1.0], [1.7, 1.0]] as const) line(ctx, P(u, v, h + 2.5), P(u, v, h + 11), 0x9b8a6a, 1);
+    poly(ctx, [P(0.86, 0.26, h + 11), P(1.74, 0.26, h + 11), P(1.74, 1.04, h + 11), P(0.86, 1.04, h + 11)], 0xe9dcc0, 0.95);
   }
-  // roof spotlights
-  for (const u of [0.4, 1.6]) {
-    box(ctx, u - 0.05, 0.5, u + 0.05, 0.6, h + 2.5, h + 5, 0x3a3a46);
-    lamp(ctx, P(u, 0.55, h + 5.8), u < 1 ? PINK : CYAN, 1.3);
+  // roof spotlights (positioned clear of the rooftop canopy)
+  for (const [u, v] of (scottish ? [[0.4, 0.55], [1.6, 0.55]] : [[0.35, 0.55], [0.65, 0.95]]) as readonly [number, number][]) {
+    box(ctx, u - 0.05, v - 0.05, u + 0.05, v + 0.05, h + 2.5, h + 5, 0x3a3a46);
+    lamp(ctx, P(u, v, h + 5.8), u < 0.5 ? PINK : CYAN, 1.3);
   }
 }
 
@@ -388,7 +388,8 @@ function hotel(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Architectu
   const R = faceR(0.14, 1.2, 1.86);
   // balconies with glass rails on every upper floor
   const rail = scottish ? 0x3b3f45 : 0xe6e6e0;
-  for (let f = 1; f < floors; f++) {
+  const totalFloors = Math.max(floors, Math.round((zTop - 2) / 11));
+  for (let f = 1; f < totalFloors; f++) {
     const z = f * 11;
     for (let t = 0.24; t < 1.78; t += 0.5) {
       box(ctx, t, 1.2, t + 0.34, 1.32, z, z + 1.2, shade(0xe2ddd2, 0.95));
@@ -413,8 +414,8 @@ function hotel(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Architectu
     box(ctx, u - 0.05, 1.24, u + 0.05, 1.34, 0, 3, 0x7a6a58);
     kit.smallTree(ctx, u, 1.29, 0.45, pal, false);
   }
-  // rooftop: pool, loungers, sign
-  pad(ctx, 0.3, 0.3, 1.0, 0.75, 0x7fd3ea);
+  // rooftop: pool rim, water, loungers, sign
+  poly(ctx, [P(0.26, 0.26, zTop + 0.2), P(1.04, 0.26, zTop + 0.2), P(1.04, 0.79, zTop + 0.2), P(0.26, 0.79, zTop + 0.2)], 0xd8d2c4);
   poly(ctx, [P(0.3, 0.3, zTop + 0.5), P(1.0, 0.3, zTop + 0.5), P(1.0, 0.75, zTop + 0.5), P(0.3, 0.75, zTop + 0.5)], 0x4fc3e6);
   for (const u of [1.15, 1.35]) box(ctx, u, 0.35, u + 0.12, 0.65, zTop, zTop + 1.5, WHITE);
   roofSign(ctx, L, 1.0, zTop, 'OTEL', 0x1f2d3d, gold, 2.1);
@@ -466,14 +467,13 @@ function factory(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Architec
   const top = kit.mass(ctx, office, 2.25, 1.2, 2.85, 1.95, { floors: 2, roof: 'flat', door: 'L', doorT: 2.55, windows: 'sash', spacing: 0.22, chimneys: false, balcony: false }).zTop;
   roofSign(ctx, L, 1.17, zTop + 8, 'FABRİKA', 0x2b3a4a, 0xf2d24a, 1.6);
   void top;
-  // pallets, crates and a container in the yard
+  // container, forklift, then foreground crates in back-to-front yard order
   box(ctx, 2.3, 2.1, 2.88, 2.36, 0, 9, scottish ? 0x2f6f8f : 0xc0392b);
-  for (let i = 0; i < 4; i++) line(ctx, P(2.3 + i * 0.15, 2.36, 1), P(2.3 + i * 0.15, 2.36, 8), 0x00000, 0.5, 0.25);
-  for (const [u, v, n] of [[2.2, 2.5, 3], [2.55, 2.55, 2]] as const)
-    for (let k = 0; k < n; k++) box(ctx, u, v, u + 0.22, v + 0.22, k * 3.2, k * 3.2 + 3, k % 2 ? 0xb5884d : 0xc99a5b);
-  // forklift
+  for (let i = 0; i < 4; i++) line(ctx, P(2.3 + i * 0.15, 2.36, 1), P(2.3 + i * 0.15, 2.36, 8), 0x000000, 0.5, 0.25);
   box(ctx, 1.95, 2.2, 2.12, 2.32, 0, 4, 0xf2b705);
   line(ctx, P(1.94, 2.24, 0), P(1.94, 2.24, 9), 0x333333, 1);
+  for (const [u, v, n] of [[2.2, 2.5, 3], [2.55, 2.55, 2]] as const)
+    for (let k = 0; k < n; k++) box(ctx, u, v, u + 0.22, v + 0.22, k * 3.2, k * 3.2 + 3, k % 2 ? 0xb5884d : 0xc99a5b);
 }
 
 function airport(ctx: DrawCtx, kit: CityKit, style: ArchitectureStyle, pal: SeasonPalette): void {
@@ -509,8 +509,13 @@ function airport(ctx: DrawCtx, kit: CityKit, style: ArchitectureStyle, pal: Seas
   const HL = faceL(0.3, 1.95, 3.35);
   quad(ctx, HL, 0.45, 1.8, 0, 15, 0x6b7680);
   for (let t = 0.6; t < 1.8; t += 0.3) line(ctx, fp(HL, t, 0), fp(HL, t, 15), 0x58626b, 0.8);
-  // terminal: glass hall, wave roof, jet bridge, sign
+  // apron equipment & jet bridge behind the terminal (drawn before terminal so they never paint over its roof)
   const T0 = 2.2, T1 = 6.4, V0 = 2.45, V1 = 3.35;
+  box(ctx, 4.7, 2.18, 4.86, 2.3, 0, 4, 0xf2b705);
+  for (const u of [4.9, 5.08]) box(ctx, u, 2.19, u + 0.14, 2.29, 0, 3.5, 0x9aa3aa);
+  box(ctx, 5.4, 2.18, 5.62, 2.26, 0, 8, 0x7d858b);
+  box(ctx, 5.42, 2.2, 5.6, V0, 8, 11.5, 0xd5dbde); // jet bridge
+  // terminal: glass hall, wave roof, sign
   box(ctx, T0, V0, T1, V1, 0, 22, scottish ? 0xcfd6dc : 0xe3ecef);
   const TL = faceL(T0, T1, V1);
   const TR = faceR(V0, V1, T1);
@@ -522,8 +527,6 @@ function airport(ctx: DrawCtx, kit: CityKit, style: ArchitectureStyle, pal: Seas
     poly(ctx, [P(u0, V0 - 0.08, z0), P(u1, V0 - 0.08, z1), P(u1, V1 + 0.1, z1), P(u0, V1 + 0.1, z0)], scottish ? 0x4a5a6a : 0x9aa9b4);
   }
   signBoard(ctx, TL, (T0 + T1) / 2, 22.5, 'HAVALİMANI', scottish ? 0x1e3a8a : 0x7b1e3a, WHITE, 1.7);
-  box(ctx, 5.42, 2.2, 5.6, V0, 8, 11.5, 0xd5dbde); // jet bridge
-  box(ctx, 5.4, 2.18, 5.62, 2.26, 0, 8, 0x7d858b);
   // control tower
   box(ctx, 6.82, 2.62, 7.12, 2.92, 0, 54, 0xd8dee2);
   box(ctx, 6.66, 2.46, 7.28, 3.08, 54, 56, 0x5d6870);
@@ -546,9 +549,6 @@ function airport(ctx: DrawCtx, kit: CityKit, style: ArchitectureStyle, pal: Seas
   pad(ctx, 2.2, 3.4, 6.4, 3.92, 0x5b6268);
   for (let u = 2.4; u < 6.3; u += 0.4) pad(ctx, u, 3.64, u + 0.2, 3.67, WHITE);
   for (const u of [6.7, 7.1, 7.5]) kit.smallTree(ctx, u, 3.6, 0.8, pal, false);
-  // baggage tractor with carts on the apron
-  box(ctx, 4.7, 2.18, 4.86, 2.3, 0, 4, 0xf2b705);
-  for (const u of [4.9, 5.08]) box(ctx, u, 2.19, u + 0.14, 2.29, 0, 3.5, 0x9aa3aa);
   if (scottish) {
     // dry-stone planters along the drop-off lane
     for (const u of [2.4, 3.6, 4.8]) box(ctx, u, 3.36, u + 0.5, 3.42, 0, 3, 0x8d8371);
@@ -581,10 +581,11 @@ function apartment(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Archit
   });
   const L = faceL(0.14, 1.86, 1.2);
   const R = faceR(0.14, 1.2, 1.86);
+  const totalFloors = Math.max(floors, Math.round((zTop - 2) / 11));
   if (scottish) {
     // tenement: bay-window columns and a stair-tower door
     for (const t of [0.45, 1.55]) {
-      for (let f = 1; f < floors; f++) box(ctx, t - 0.16, 1.2, t + 0.16, 1.3, f * 11 + 1, f * 11 + 10, shade(0xd8c39a, 1.02));
+      for (let f = 1; f < totalFloors; f++) box(ctx, t - 0.16, 1.2, t + 0.16, 1.3, f * 11 + 1, f * 11 + 10, shade(0xd8c39a, 1.02));
     }
   } else {
     // Turkish apartman: corner shop, balconies with laundry, dishes, solar water heaters
@@ -592,7 +593,7 @@ function apartment(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Archit
     quad(ctx, L, 0.2, 0.76, 0.8, 8, 0x9fd3e6);
     ctx.lights.push([fp(L, 0.2, 0.8), fp(L, 0.76, 0.8), fp(L, 0.76, 8), fp(L, 0.2, 8)]);
     signBoard(ctx, L, 0.48, 9.6, 'BAKKAL', 0x2e7d32, WHITE, 0.95);
-    for (let f = 1; f < floors; f++) {
+    for (let f = 1; f < totalFloors; f++) {
       const z = f * 11;
       for (const t of [0.3, 1.25]) {
         box(ctx, t, 1.2, t + 0.42, 1.36, z, z + 1, 0xd9d4c8);
@@ -634,6 +635,15 @@ function park(ctx: DrawCtx, kit: CityKit, style: ArchitectureStyle, pal: SeasonP
       ctx.g.circle(x, y, 1.3).fill([0xe74c3c, 0xf1c40f, 0x9b59b6, 0xff7fbf][k]!);
     }
   }
+  // back trees and rear fountain lamp drawn before midground features
+  kit.smallTree(ctx, 0.55, 0.22, 0.9, pal, false);
+  kit.smallTree(ctx, 0.25, 0.65, 1.1, pal, false);
+  line(ctx, P(0.86, 0.86, 0), P(0.86, 0.86, 12), 0x2f3a40, 0.9);
+  lamp(ctx, P(0.86, 0.86, 12.5), 0xfff2c0, 1.1);
+  // back bench
+  box(ctx, 0.75 - 0.12, 0.5, 0.75 + 0.12, 0.56, 2.2, 2.8, 0x8a5a36);
+  box(ctx, 0.75 - 0.12, 0.5, 0.75 + 0.12, 0.515, 2.8, 5, 0x8a5a36);
+  person(ctx, 0.75, 0.54, 1, true);
   // fountain
   const [fx, fy] = P(1, 1, 0);
   ctx.g.ellipse(fx, fy, 14, 7).fill(0xbdb6a6);
@@ -645,46 +655,53 @@ function park(ctx: DrawCtx, kit: CityKit, style: ArchitectureStyle, pal: SeasonP
     line(ctx, [fx, fy - 9], [fx + Math.cos(a) * 6, fy - 4 + Math.sin(a) * 2.5], 0xdff4fb, 1, 0.8);
   }
   if (scottish) {
-    // Victorian bandstand: octagonal deck, cast-iron columns, ogee roof
+    // Victorian bandstand: octagonal deck, back columns -> musician -> front columns -> ogee roof
     const [bx, by] = P(1.55, 0.5, 0);
     ctx.g.ellipse(bx, by, 11, 5.5).fill(0xb7ab92);
     ctx.g.ellipse(bx, by - 2, 10, 5).fill(0xd8cdb4);
     for (let k = 0; k < 8; k++) {
       const a = (k / 8) * Math.PI * 2;
+      if (Math.sin(a) >= 0) continue;
+      const x = bx + Math.cos(a) * 8.5, y = by - 2 + Math.sin(a) * 4.2;
+      ctx.g.moveTo(x, y).lineTo(x, y - 12).stroke({ color: 0x2f4f3f, width: 1 });
+    }
+    person(ctx, 1.55, 0.5, 6, false, 2);
+    lamp(ctx, [bx, by - 9], 0xfff2c0, 1.2);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      if (Math.sin(a) < 0) continue;
       const x = bx + Math.cos(a) * 8.5, y = by - 2 + Math.sin(a) * 4.2;
       ctx.g.moveTo(x, y).lineTo(x, y - 12).stroke({ color: 0x2f4f3f, width: 1 });
     }
     ctx.g.ellipse(bx, by - 14, 11, 5).fill(0x2f4f3f);
     ctx.g.poly([bx - 11, by - 14, bx, by - 24, bx + 11, by - 14]).fill(0x3d6b52);
-    lamp(ctx, [bx, by - 9], 0xfff2c0, 1.2);
-    person(ctx, 1.55, 0.5, 6, false, 2);
   } else {
-  // playground: slide, swings
-  box(ctx, 1.4, 0.2, 1.5, 0.3, 0, 10, 0xe67e22);
-  poly(ctx, [P(1.5, 0.22, 10), P(1.82, 0.22, 2), P(1.82, 0.3, 2), P(1.5, 0.3, 10)], 0xf1c40f);
-  for (const v of [0.5, 0.72]) line(ctx, P(1.4, v, 0), P(1.4, v, 11), 0x2c3e50, 1);
-  line(ctx, P(1.4, 0.5, 11), P(1.4, 0.72, 11), 0x2c3e50, 1);
-  for (const v of [0.56, 0.66]) {
-    line(ctx, P(1.4, v, 11), P(1.4, v, 4), 0x7f8c8d, 0.5);
-    box(ctx, 1.37, v - 0.02, 1.43, v + 0.02, 3.5, 4.3, 0xc0392b);
+    // playground: slide, swings
+    box(ctx, 1.4, 0.2, 1.5, 0.3, 0, 10, 0xe67e22);
+    poly(ctx, [P(1.5, 0.22, 10), P(1.82, 0.22, 2), P(1.82, 0.3, 2), P(1.5, 0.3, 10)], 0xf1c40f);
+    for (const v of [0.5, 0.72]) line(ctx, P(1.4, v, 0), P(1.4, v, 11), 0x2c3e50, 1);
+    line(ctx, P(1.4, 0.5, 11), P(1.4, 0.72, 11), 0x2c3e50, 1);
+    for (const v of [0.56, 0.66]) {
+      line(ctx, P(1.4, v, 11), P(1.4, v, 4), 0x7f8c8d, 0.5);
+      box(ctx, 1.37, v - 0.02, 1.43, v + 0.02, 3.5, 4.3, 0xc0392b);
+    }
+    person(ctx, 1.62, 0.6, 3);
+    person(ctx, 1.3, 0.6, 6);
   }
-  person(ctx, 1.62, 0.6, 3);
-  person(ctx, 1.3, 0.6, 6);
+  // foreground lamps, benches, walkers and trees
+  for (const [u, v] of [[1.14, 0.86], [0.86, 1.14], [1.14, 1.14]] as const) {
+    line(ctx, P(u, v, 0), P(u, v, 12), 0x2f3a40, 0.9);
+    lamp(ctx, P(u, v, 12.5), 0xfff2c0, 1.1);
   }
-  // benches with people, lamps and trees
-  for (const [u, v, i] of [[0.75, 0.5, 1], [0.6, 1.5, 4], [1.5, 1.25, 7]] as const) {
+  for (const [u, v, i] of [[0.6, 1.5, 4], [1.5, 1.25, 7]] as const) {
     box(ctx, u - 0.12, v, u + 0.12, v + 0.06, 2.2, 2.8, 0x8a5a36);
     box(ctx, u - 0.12, v, u + 0.12, v + 0.015, 2.8, 5, 0x8a5a36);
     person(ctx, u, v + 0.04, i, true);
   }
-  for (const [u, v] of [[0.86, 0.86], [1.14, 1.14], [0.86, 1.14], [1.14, 0.86]] as const) {
-    line(ctx, P(u, v, 0), P(u, v, 12), 0x2f3a40, 0.9);
-    lamp(ctx, P(u, v, 12.5), 0xfff2c0, 1.1);
-  }
-  for (const [u, v, sz] of [[0.25, 0.65, 1.1], [0.55, 0.22, 0.9], [0.25, 1.75, 1], [1.75, 1.75, 1.15], [1.75, 0.85, 0.9]] as const)
-    kit.smallTree(ctx, u, v, sz, pal, false);
-  person(ctx, 1.0, 1.55, 2);
   person(ctx, 0.4, 1.0, 5);
+  person(ctx, 1.0, 1.55, 2);
+  for (const [u, v, sz] of [[1.75, 0.85, 0.9], [0.25, 1.75, 1], [1.75, 1.75, 1.15]] as const)
+    kit.smallTree(ctx, u, v, sz, pal, false);
 }
 
 function gasStation(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: ArchitectureStyle): void {
@@ -699,24 +716,7 @@ function gasStation(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Archi
   const SL = faceL(0.14, 1.86, 0.85);
   glazing(ctx, SL, 0.3, 1.7, 0.5, 9, 5, 1, 0x9fd3e6, 0x5d666c);
   quad(ctx, SL, 0.14, 1.86, zTop - 3, zTop, brand);
-  // pump islands between the bays
-  for (const u of [0.7, 1.25]) {
-    box(ctx, u - 0.06, 1.42, u + 0.06, 1.95, 0, 1.2, 0xcfd3d6);
-    for (const v of [1.55, 1.8]) {
-      box(ctx, u - 0.04, v - 0.04, u + 0.04, v + 0.04, 1.2, 9, 0xeeeeee);
-      box(ctx, u - 0.042, v - 0.042, u + 0.042, v + 0.042, 7, 9, brand);
-      glowPane(ctx, [P(u - 0.04, v + 0.04, 4), P(u + 0.04, v + 0.04, 4), P(u + 0.04, v + 0.04, 6), P(u - 0.04, v + 0.04, 6)], 0x9be3ff);
-    }
-  }
-  // canopy on four posts, lit from below
-  const CZ = 17;
-  for (const [u, v] of [[0.2, 1.3], [1.8, 1.3], [0.2, 1.92], [1.8, 1.92]] as const) box(ctx, u - 0.03, v - 0.03, u + 0.03, v + 0.03, 0, CZ, 0xdfe3e6);
-  box(ctx, 0.08, 1.2, 1.92, 1.98, CZ, CZ + 3.5, second);
-  const C = faceL(0.08, 1.92, 1.98);
-  quad(ctx, C, 0.08, 1.92, CZ, CZ + 3.5, brand);
-  signBoard(ctx, C, 1.0, CZ + 0.8, 'AKARYAKIT', brand, second, 0.75);
-  for (const u of [0.5, 1.0, 1.5]) lamp(ctx, P(u, 1.6, CZ - 0.5), 0xffffff, 1.4);
-  // price pylon at the corner
+  // rear forecourt features (v ~ 0.88..1.16) drawn BEFORE the foreground pump islands & canopy
   box(ctx, 0.06, 0.95, 0.2, 1.1, 0, 30, brand);
   const pylon = faceL(0.06, 0.2, 1.1);
   for (const [z, txt] of [[24, '45'], [18, '42']] as const) {
@@ -725,8 +725,6 @@ function gasStation(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Archi
     signBoard(ctx, pylon, 0.13, z, txt, 0x111111, 0xffb300, 0.6);
     ctx.glowColor = undefined;
   }
-  // air and water stand
-  box(ctx, 1.84, 0.95, 1.94, 1.1, 0, 6, 0x2c7be5);
   if (scottish) {
     // jet-wash bay on the side of the shop
     box(ctx, 1.5, 0.88, 1.8, 1.16, 0, 1, 0x6b737a);
@@ -740,6 +738,24 @@ function gasStation(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Archi
     for (const u of [1.55, 1.68]) box(ctx, u, 1.06, u + 0.05, 1.11, 0, 2.2, 0x5b4632);
     person(ctx, 1.74, 1.1, 3, true);
   }
+  box(ctx, 1.84, 0.95, 1.94, 1.1, 0, 6, 0x2c7be5);
+  // canopy back posts -> pump islands -> front posts -> under-canopy lamps -> canopy roof
+  const CZ = 17;
+  for (const [u, v] of [[0.2, 1.3], [1.8, 1.3]] as const) box(ctx, u - 0.03, v - 0.03, u + 0.03, v + 0.03, 0, CZ, 0xdfe3e6);
+  for (const u of [0.7, 1.25]) {
+    box(ctx, u - 0.06, 1.42, u + 0.06, 1.95, 0, 1.2, 0xcfd3d6);
+    for (const v of [1.55, 1.8]) {
+      box(ctx, u - 0.04, v - 0.04, u + 0.04, v + 0.04, 1.2, 9, 0xeeeeee);
+      box(ctx, u - 0.042, v - 0.042, u + 0.042, v + 0.042, 7, 9, brand);
+      glowPane(ctx, [P(u - 0.04, v + 0.04, 4), P(u + 0.04, v + 0.04, 4), P(u + 0.04, v + 0.04, 6), P(u - 0.04, v + 0.04, 6)], 0x9be3ff);
+    }
+  }
+  for (const [u, v] of [[0.2, 1.92], [1.8, 1.92]] as const) box(ctx, u - 0.03, v - 0.03, u + 0.03, v + 0.03, 0, CZ, 0xdfe3e6);
+  for (const u of [0.5, 1.0, 1.5]) lamp(ctx, P(u, 1.6, CZ - 0.5), 0xffffff, 1.4);
+  box(ctx, 0.08, 1.2, 1.92, 1.98, CZ, CZ + 3.5, second);
+  const C = faceL(0.08, 1.92, 1.98);
+  quad(ctx, C, 0.08, 1.92, CZ, CZ + 3.5, brand);
+  signBoard(ctx, C, 1.0, CZ + 0.8, 'AKARYAKIT', brand, second, 0.75);
 }
 
 function pharmacy(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: ArchitectureStyle): void {
@@ -805,8 +821,11 @@ function bank(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Architectur
   pad(ctx, 0.04, 0.04, 1.96, 1.96, 0xc8c3b6, 0.9);
   carPark(ctx, 2, 2, 1.5, 3, WHITE);
   const { zTop } = kit.mass(ctx, hall, 0.16, 0.14, 1.84, 1.05, { roof: hall.roof, door: 'L', doorT: 1.0, windows: 'arched', spacing: 0.3, chimneys: false, balcony: false });
-  // classical portico: steps, six columns, entablature with the name, pediment
-  for (let k = 0; k < 3; k++) box(ctx, 0.36 - k * 0.04, 1.05, 1.64 + k * 0.04, 1.34 + k * 0.05, k * 1.2, (k + 1) * 1.2, shade(stone, 1 - k * 0.04));
+  // classical portico: steps (widest at ground), six columns, entablature with the name, pediment
+  for (let k = 0; k < 3; k++) {
+    const s = 2 - k;
+    box(ctx, 0.36 - s * 0.04, 1.05, 1.64 + s * 0.04, 1.34 + s * 0.05, k * 1.2, (k + 1) * 1.2, shade(stone, 1 - k * 0.04));
+  }
   const top = 24;
   for (let k = 0; k < 6; k++) {
     const u = 0.44 + k * 0.224;
@@ -816,8 +835,9 @@ function bank(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Architectur
   box(ctx, 0.36, 1.05, 1.64, 1.3, top, top + 5, stone);
   const F = faceL(0.36, 1.64, 1.3);
   signBoard(ctx, F, 1.0, top + 1, 'BANKA', stone, scottish ? 0x1e3a8a : 0x7b1e3a, 1.1);
+  poly(ctx, [P(0.36, 1.05, top + 5), P(0.36, 1.3, top + 5), P(1.0, 1.3, top + 11), P(1.0, 1.05, top + 11)], shade(stone, 0.92));
+  poly(ctx, [P(1.0, 1.05, top + 11), P(1.0, 1.3, top + 11), P(1.64, 1.3, top + 5), P(1.64, 1.05, top + 5)], shade(stone, 0.78));
   poly(ctx, [P(0.36, 1.3, top + 5), P(1.64, 1.3, top + 5), P(1.0, 1.3, top + 11)], shade(stone, 1.06));
-  poly(ctx, [P(0.36, 1.05, top + 5), P(0.36, 1.3, top + 5), P(1.0, 1.3, top + 11), P(1.0, 1.05, top + 11)], shade(stone, 0.9));
   // ATM on the side wall, gold lamps, flag
   const R = faceR(0.14, 1.05, 1.84);
   quad(ctx, R, 0.6, 0.8, 3, 9, 0x2b3a4a);
@@ -843,14 +863,10 @@ function mall(ctx: DrawCtx, kit: CityKit, style: ArchitectureStyle, pal: SeasonP
   box(ctx, 0.12, 0.12, 2.88, 1.98, H, H + 2, shade(wall, 0.75));
   const L = faceL(0.15, 2.85, 1.95);
   const R = faceR(0.15, 1.95, 2.85);
-  // shop fronts on both faces and a two-storey glass atrium in the middle
+  // shop fronts on both faces
   glazing(ctx, L, 0.25, 1.1, 1, 11, 3, 1, 0xa6d8ea, 0x4c565c);
   glazing(ctx, L, 1.9, 2.75, 1, 11, 3, 1, 0xa6d8ea, 0x4c565c);
   glazing(ctx, R, 0.3, 1.85, 1, 11, 4, 1, 0xa6d8ea, 0x4c565c);
-  box(ctx, 1.15, 1.95, 1.85, 2.12, 0, H + 6, 0x8cc7de);
-  const A = faceL(1.15, 1.85, 2.12);
-  glazing(ctx, A, 1.15, 1.85, 0.5, H + 5.5, 4, 4, 0xbfe6f2, 0x5d6b73);
-  glazing(ctx, faceR(1.95, 2.12, 1.85), 1.95, 2.12, 0.5, H + 5.5, 1, 4, 0xbfe6f2, 0x5d6b73);
   // brand fascia, big sign and store logos
   quad(ctx, L, 0.15, 1.15, H - 9, H - 1, brand);
   quad(ctx, L, 1.85, 2.85, H - 9, H - 1, brand);
@@ -867,8 +883,9 @@ function mall(ctx: DrawCtx, kit: CityKit, style: ArchitectureStyle, pal: SeasonP
     quad(ctx, R, t, t + 0.3, 13, 24, c);
     glowPane(ctx, [fp(R, t + 0.03, 13.5), fp(R, t + 0.27, 13.5), fp(R, t + 0.27, 14.5), fp(R, t + 0.03, 14.5)], 0xffd36b);
   }
-  // rooftop: plant, skylight; Scottish centres keep a glazed Victorian arcade roof
+  // rooftop features drawn BEFORE the taller front glass atrium
   rooftopUnits(ctx, 0.4, 0.4, H + 2, 4);
+  poly(ctx, [P(1.3, 0.6, H + 2.2), P(2.4, 0.6, H + 2.2), P(2.4, 1.4, H + 2.2), P(1.3, 1.4, H + 2.2)], 0x8cc7de, 0.85);
   if (scottish) {
     for (let k = 0; k < 4; k++) {
       const u = 0.3 + k * 0.22;
@@ -883,7 +900,11 @@ function mall(ctx: DrawCtx, kit: CityKit, style: ArchitectureStyle, pal: SeasonP
       ctx.g.poly([px - 6, py + 2, px, py - 2, px + 6, py + 2]).fill(u < 0.7 ? brand : WHITE);
     }
   }
-  poly(ctx, [P(1.3, 0.6, H + 2.2), P(2.4, 0.6, H + 2.2), P(2.4, 1.4, H + 2.2), P(1.3, 1.4, H + 2.2)], 0x8cc7de, 0.85);
+  // two-storey protruding glass atrium in the middle
+  box(ctx, 1.15, 1.95, 1.85, 2.12, 0, H + 6, 0x8cc7de);
+  const A = faceL(1.15, 1.85, 2.12);
+  glazing(ctx, A, 1.15, 1.85, 0.5, H + 5.5, 4, 4, 0xbfe6f2, 0x5d6b73);
+  glazing(ctx, faceR(1.95, 2.12, 1.85), 1.95, 2.12, 0.5, H + 5.5, 1, 4, 0xbfe6f2, 0x5d6b73);
   // entrance plaza: trees, shoppers with bags
   pad(ctx, 1.1, 2.12, 1.9, 2.2, 0xd8d2c4);
   for (const u of [0.3, 2.7]) kit.smallTree(ctx, u, 2.08, 0.85, pal, false);
@@ -1041,18 +1062,14 @@ function kindergarten(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Arc
     roofMaterial: scottish ? 'slate' : 'clay', windows: 'small', door: 'double', tower: 'none', balcony: 'none', chimney: 'none', decor: 'flowerboxes',
   };
   pad(ctx, 0.03, 0.03, 0.97, 0.97, pal.snow ? 0xe9eef2 : 0x7fae55);
-  // soft play surface and a picket fence
+  // soft play surface
   pad(ctx, 0.08, 0.55, 0.92, 0.94, 0xe57373);
-  for (let k = 0; k <= 8; k++) {
-    const u = 0.06 + k * 0.11;
-    line(ctx, P(u, 0.96, 0), P(u, 0.96, 4), [0xe53935, 0xfdd835, 0x43a047, 0x1e88e5][k % 4]!, 1.2);
-  }
   kit.mass(ctx, school, 0.1, 0.08, 0.9, 0.5, { roof: school.roof, door: 'L', doorT: 0.5, windows: 'small', spacing: 0.24, chimneys: false, balcony: false, axis: 'u' });
   signBoard(ctx, faceL(0.1, 0.9, 0.5), 0.5, 8.6, 'KREŞ', 0x1e88e5, 0xfff176, 0.9);
-  // sandpit, see-saw, kids and a teacher
+  // sandpit, see-saw (fulcrum before plank), kids and a teacher
   pad(ctx, 0.62, 0.62, 0.86, 0.82, 0xf1d79a);
-  box(ctx, 0.2, 0.74, 0.5, 0.78, 2.5, 3.2, 0x8e24aa);
   box(ctx, 0.33, 0.72, 0.37, 0.8, 0, 2.5, 0x5d4037);
+  box(ctx, 0.2, 0.74, 0.5, 0.78, 2.5, 3.2, 0x8e24aa);
   for (const [u, v, i] of [[0.22, 0.76, 1], [0.48, 0.76, 4], [0.7, 0.72, 6], [0.8, 0.78, 2]] as const) {
     const [x, y] = P(u, v);
     const body = PEOPLE[i % PEOPLE.length]!;
@@ -1062,6 +1079,11 @@ function kindergarten(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Arc
     ctx.g.circle(x, y - 7.2, 1.4).fill(SKIN[(i * 3) % SKIN.length]!);
   }
   person(ctx, 0.6, 0.9, 7);
+  // front colourful picket fence drawn in front of the playground
+  for (let k = 0; k <= 8; k++) {
+    const u = 0.06 + k * 0.11;
+    line(ctx, P(u, 0.96, 0), P(u, 0.96, 4), [0xe53935, 0xfdd835, 0x43a047, 0x1e88e5][k % 4]!, 1.2);
+  }
   // star-shaped night lights along the eaves
   for (const u of [0.2, 0.4, 0.6, 0.8]) lamp(ctx, P(u, 0.5, 10.5), [0xfff176, 0x81d4fa, 0xf48fb1, 0xa5d6a7][Math.round(u * 5) % 4]!, 0.8);
 }
@@ -1091,8 +1113,8 @@ function university(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Archi
     drawTurret(ctx, 0.3, 1.18, 0, zTop + 22, 0.13, 0xd8c39a, 0x4a5560);
     drawTurret(ctx, 2.0, 1.18, 0, zTop + 22, 0.13, 0xd8c39a, 0x4a5560);
   }
-  const tower = { ...hall, floors: 6 as const };
-  const t = kit.mass(ctx, tower, 1.32, 0.55, 1.68, 0.9, { floors: 6, roof: scottish ? 'pyramid' : 'flat', door: null, windows: 'arched', spacing: 0.4, chimneys: false, balcony: false });
+  const tower = { ...hall, floors: 3 as const };
+  const t = kit.mass(ctx, tower, 1.32, 0.55, 1.68, 0.9, { z0: zTop, floors: 3, roof: scottish ? 'pyramid' : 'flat', door: null, windows: 'arched', spacing: 0.4, chimneys: false, balcony: false });
   drawClock(ctx, faceL(1.32, 1.68, 0.9), 1.5, t.zTop - 8, 3.4);
   if (!scottish) drawFlagPole(ctx, P(1.5, 0.72, t.zTop + 1), 0xc8102e, 12);
   // the portico sign is drawn after the tower, which stands behind it
@@ -1122,8 +1144,11 @@ function museum(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Architect
   pad(ctx, 0.04, 0.04, 1.96, 1.96, 0xd6d0c2, 0.95);
   carPark(ctx, 2, 2, 1.45, 3, WHITE);
   const { zTop } = kit.mass(ctx, hall, 0.14, 0.14, 1.86, 1.0, { roof: hall.roof, door: 'L', doorT: 1.0, windows: 'arched', spacing: 0.32, chimneys: false, balcony: false });
-  // grand steps, four columns, pediment and the name on the frieze
-  for (let k = 0; k < 4; k++) box(ctx, 0.5 - k * 0.04, 1.0, 1.5 + k * 0.04, 1.22 + k * 0.05, k, k + 1, shade(stone, 1 - k * 0.03));
+  // grand steps (widest at ground), four columns, pediment and the name on the frieze
+  for (let k = 0; k < 4; k++) {
+    const s = 3 - k;
+    box(ctx, 0.5 - s * 0.04, 1.0, 1.5 + s * 0.04, 1.22 + s * 0.05, k, k + 1, shade(stone, 1 - k * 0.03));
+  }
   const top = 20;
   for (let k = 0; k < 4; k++) {
     const u = 0.6 + k * 0.27;
@@ -1131,6 +1156,8 @@ function museum(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Architect
   }
   box(ctx, 0.5, 1.0, 1.5, 1.24, top, top + 4.5, stone);
   signBoard(ctx, faceL(0.5, 1.5, 1.24), 1.0, top + 0.8, 'MÜZE', stone, scottish ? 0x1e3a8a : 0x5d3a1a, 1.1);
+  poly(ctx, [P(0.5, 1.0, top + 4.5), P(0.5, 1.24, top + 4.5), P(1.0, 1.24, top + 10), P(1.0, 1.0, top + 10)], shade(stone, 0.92));
+  poly(ctx, [P(1.0, 1.0, top + 10), P(1.0, 1.24, top + 10), P(1.5, 1.24, top + 4.5), P(1.5, 1.0, top + 4.5)], shade(stone, 0.78));
   poly(ctx, [P(0.5, 1.24, top + 4.5), P(1.5, 1.24, top + 4.5), P(1.0, 1.24, top + 10)], shade(stone, 1.05));
   // exhibition banners and a statue on a plinth
   const R = faceR(0.14, 1.0, 1.86);
@@ -1154,25 +1181,29 @@ function bazaar(ctx: DrawCtx, style: ArchitectureStyle): void {
   const canvases = scottish ? [0x1e3a8a, 0xf5f5f5, 0x2e7d32, 0xb71c1c, 0x1e3a8a, 0xf5f5f5] : [0xd32f2f, 0x1976d2, 0xfbc02d, 0x388e3c, 0xf57c00, 0x7b1fa2];
   const goods = [[0xd23a32, 0xe8b23a, 0x6fae4a], [0xf08a24, 0x9ccc65, 0xffeb3b], [0x8a5a36, 0xe0d2b4, 0xc94f8e], [0x2e7d32, 0x66bb6a, 0xd84315], [0x5d4037, 0xffcc80, 0xef5350], [0x7e57c2, 0x26a69a, 0xffa726]];
   let k = 0;
-  // two rows of stalls back to front so the near row overlaps the far one
-  for (const v of [0.18, 0.92]) for (const u of [0.18, 0.78, 1.38]) {
-    const c = canvases[k % 6]!;
-    const g = goods[k % 6]!;
-    box(ctx, u, v, u + 0.44, v + 0.28, 0, 4.5, 0x8a6a4a);
-    g.forEach((color, i) => {
-      for (let j = 0; j < 3; j++) {
-        const [x, y] = P(u + 0.07 + i * 0.13 + j * 0.03, v + 0.1 + j * 0.05, 5);
-        ctx.g.circle(x, y, 1.3).fill(shade(color, 1 - j * 0.07));
+  // back row of stalls -> middle aisle shoppers & aisle feature -> front row of stalls -> front shoppers
+  const drawStallRow = (v: number): void => {
+    for (const u of [0.18, 0.78, 1.38]) {
+      const c = canvases[k % 6]!;
+      const g = goods[k % 6]!;
+      person(ctx, u + 0.22, v + 0.05, k + 1);
+      box(ctx, u, v, u + 0.44, v + 0.28, 0, 4.5, 0x8a6a4a);
+      g.forEach((color, i) => {
+        for (let j = 0; j < 3; j++) {
+          const [x, y] = P(u + 0.07 + i * 0.13 + j * 0.03, v + 0.1 + j * 0.05, 5);
+          ctx.g.circle(x, y, 1.3).fill(shade(color, 1 - j * 0.07));
+        }
+      });
+      for (const du of [0.02, 0.42]) line(ctx, P(u + du, v + 0.3, 0), P(u + du, v + 0.3, 12), 0x5b4632, 0.9);
+      for (let s = 0; s < 4; s++) {
+        const t0 = u - 0.03 + s * 0.125, t1 = t0 + 0.125;
+        poly(ctx, [P(t0, v - 0.04, 13), P(t1, v - 0.04, 13), P(t1, v + 0.36, 11), P(t0, v + 0.36, 11)], s % 2 ? c : 0xf8f4ea);
       }
-    });
-    for (const du of [0.02, 0.42]) line(ctx, P(u + du, v + 0.3, 0), P(u + du, v + 0.3, 12), 0x5b4632, 0.9);
-    for (let s = 0; s < 4; s++) {
-      const t0 = u - 0.03 + s * 0.125, t1 = t0 + 0.125;
-      poly(ctx, [P(t0, v - 0.04, 13), P(t1, v - 0.04, 13), P(t1, v + 0.36, 11), P(t0, v + 0.36, 11)], s % 2 ? c : 0xf8f4ea);
+      k++;
     }
-    person(ctx, u + 0.22, v + 0.05, k + 1);
-    k++;
-  }
+  };
+  drawStallRow(0.18);
+  for (let i = 0; i < 6; i++) person(ctx, 0.3 + i * 0.27, 0.72 + (i % 2) * 0.06, i + 2);
   if (scottish) {
     // cast-iron clock post at the head of the aisle
     line(ctx, P(1.92, 0.72, 0), P(1.92, 0.72, 20), 0x2f4f3f, 1.4);
@@ -1181,13 +1212,12 @@ function bazaar(ctx: DrawCtx, style: ArchitectureStyle): void {
     ctx.g.moveTo(cx, cy).lineTo(cx, cy - 2).moveTo(cx, cy).lineTo(cx + 1.6, cy).stroke({ color: 0x222222, width: 0.6 });
   } else {
     // heap of watermelons by the fruit stall
-    for (let k = 0; k < 7; k++) {
-      const [x, y] = P(1.9 - (k % 3) * 0.06, 0.62 + Math.floor(k / 3) * 0.06, k > 4 ? 3 : 0.5);
-      ctx.g.ellipse(x, y - 1.6, 2.4, 1.8).fill(k % 2 ? 0x2e7d32 : 0x388e3c);
+    for (let m = 0; m < 7; m++) {
+      const [x, y] = P(1.9 - (m % 3) * 0.06, 0.62 + Math.floor(m / 3) * 0.06, m > 4 ? 3 : 0.5);
+      ctx.g.ellipse(x, y - 1.6, 2.4, 1.8).fill(m % 2 ? 0x2e7d32 : 0x388e3c);
     }
   }
-  // shoppers with bags along the aisles
-  for (let i = 0; i < 6; i++) person(ctx, 0.3 + i * 0.27, 0.72 + (i % 2) * 0.06, i + 2);
+  drawStallRow(0.92);
   for (let i = 0; i < 4; i++) person(ctx, 0.4 + i * 0.36, 1.36 + (i % 2) * 0.04, i + 5);
   for (const [u, v] of [[0.08, 0.08], [1.92, 1.92]] as const) {
     line(ctx, P(u, v, 0), P(u, v, 13), 0x2f3a40, 0.9);
@@ -1213,7 +1243,7 @@ function hamam(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Architectu
       const v0 = 0.2 + (1.0 * k) / 6, v1 = 0.2 + (1.0 * (k + 1)) / 6;
       poly(ctx, [P(0.25, v0, z0), P(1.75, v0, z0), P(1.75, v1, z1), P(0.25, v1, z1)], k < 3 ? 0xa6d8ea : 0x7fb3c7);
     }
-    box(ctx, 1.7, 0.2, 1.84, 0.34, 0, zTop + 28, 0x8a4b3a);
+    box(ctx, 1.7, 0.2, 1.84, 0.34, zTop, zTop + 28, 0x8a4b3a);
     ctx.smoke.push(P(1.77, 0.27, zTop + 29));
   } else {
     // domes studded with star-shaped skylights, steam from the boiler
@@ -1258,6 +1288,29 @@ function library(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: Architec
 function windTurbine(ctx: DrawCtx, style: ArchitectureStyle, pal: SeasonPalette): void {
   const scottish = style === 'scottish';
   pad(ctx, 0.04, 0.04, 0.96, 0.96, pal.snow ? 0xe9eef2 : scottish ? 0x7a9a6a : 0x8aa56f);
+  // gravel access track & background landscape behind the turbine tower
+  pad(ctx, 0.42, 0.64, 0.58, 0.96, 0xc9bfa6);
+  const drawSheep = (u: number, v: number): void => {
+    const [x, y] = P(u, v, 2);
+    ctx.g.ellipse(x, y, 3.2, 2).fill(0xf2f0ea);
+    ctx.g.circle(x + 2.8, y - 0.8, 1.2).fill(0x2b2b2b);
+    for (const k of [-1.6, 1.4]) ctx.g.rect(x + k, y + 1, 0.6, 1.6).fill(0x2b2b2b);
+  };
+  const drawOlive = (u: number, v: number): void => {
+    const [x, y] = P(u, v);
+    ctx.g.rect(x - 0.7, y - 5, 1.4, 5).fill(0x6b5a48);
+    ctx.g.ellipse(x, y - 7.5, 4, 3).fill(0x7d8f55);
+    ctx.g.ellipse(x - 1.5, y - 8.5, 2.4, 1.8).fill(0x91a466);
+  };
+  if (scottish) {
+    for (let k = 0; k < 6; k++) box(ctx, 0.06 + k * 0.15, 0.06, 0.19 + k * 0.15, 0.12, 0, 2.6, k % 2 ? 0x8d8371 : 0x9a907c);
+    drawSheep(0.2, 0.3);
+    drawSheep(0.78, 0.25);
+  } else {
+    for (let k = 0; k < 6; k++) box(ctx, 0.06, 0.06 + k * 0.15, 0.12, 0.19 + k * 0.15, 0, 2.2, k % 2 ? 0xc9b48e : 0xb8a37d);
+    drawOlive(0.18, 0.25);
+    drawOlive(0.8, 0.22);
+  }
   box(ctx, 0.36, 0.36, 0.64, 0.64, 0, 1.6, 0xb8b8b0);
   const base = P(0.5, 0.5, 1.6);
   const H = 92;
@@ -1269,50 +1322,39 @@ function windTurbine(ctx: DrawCtx, style: ArchitectureStyle, pal: SeasonPalette)
   (ctx.spinners ??= []).push({ at: hub, r: 30 });
   const warn: Pt[] = [[base[0] + 2.5, base[1] - H - 4.5], [base[0] + 4, base[1] - H - 4.5], [base[0] + 4, base[1] - H - 3.2], [base[0] + 2.5, base[1] - H - 3.2]];
   glowPane(ctx, warn, 0xff3b3b);
-  // service door and a small control cabinet
+  // service door, tower sections and mid-height aviation lights
   ctx.g.rect(base[0] - 1, base[1] - 5, 2, 4).fill(0x9aa3aa);
-  box(ctx, 0.7, 0.62, 0.84, 0.74, 0, 4, 0xcfd3d6);
-  glowPane(ctx, [P(0.72, 0.74, 2), P(0.8, 0.74, 2), P(0.8, 0.74, 3), P(0.72, 0.74, 3)], 0x7cff7c);
-  // tower sections and mid-height aviation lights
   for (let k = 1; k < 4; k++) {
     const z = base[1] - (H * k) / 4;
     const half = 2.6 - (1.4 * k) / 4;
     line(ctx, [base[0] - half, z], [base[0] + half, z], 0xc9cfd3, 0.6);
   }
   for (const dx of [-1.8, 1.8]) glowPane(ctx, [[base[0] + dx - 0.6, base[1] - H / 2 - 0.6], [base[0] + dx + 0.6, base[1] - H / 2 - 0.6], [base[0] + dx + 0.6, base[1] - H / 2 + 0.6], [base[0] + dx - 0.6, base[1] - H / 2 + 0.6]], 0xff6b6b);
-  // gravel access track and the landscape around the turbine
-  pad(ctx, 0.42, 0.64, 0.58, 0.96, 0xc9bfa6);
+  // foreground cabinet, lamp and foreground landscape
+  box(ctx, 0.7, 0.62, 0.84, 0.74, 0, 4, 0xcfd3d6);
+  glowPane(ctx, [P(0.72, 0.74, 2), P(0.8, 0.74, 2), P(0.8, 0.74, 3), P(0.72, 0.74, 3)], 0x7cff7c);
+  lamp(ctx, P(0.77, 0.74, 5), 0xfff2c0, 0.8);
   if (scottish) {
-    // dry-stone dyke and hill sheep grazing round the base
-    for (let k = 0; k < 6; k++) box(ctx, 0.06 + k * 0.15, 0.06, 0.19 + k * 0.15, 0.12, 0, 2.6, k % 2 ? 0x8d8371 : 0x9a907c);
-    for (const [u, v] of [[0.2, 0.3], [0.78, 0.25], [0.25, 0.8], [0.82, 0.86]] as const) {
-      const [x, y] = P(u, v, 2);
-      ctx.g.ellipse(x, y, 3.2, 2).fill(0xf2f0ea);
-      ctx.g.circle(x + 2.8, y - 0.8, 1.2).fill(0x2b2b2b);
-      for (const k of [-1.6, 1.4]) ctx.g.rect(x + k, y + 1, 0.6, 1.6).fill(0x2b2b2b);
-    }
+    drawSheep(0.25, 0.8);
+    drawSheep(0.82, 0.86);
   } else {
-    // stone terrace wall, olive trees and a technician on his rounds
-    for (let k = 0; k < 6; k++) box(ctx, 0.06, 0.06 + k * 0.15, 0.12, 0.19 + k * 0.15, 0, 2.2, k % 2 ? 0xc9b48e : 0xb8a37d);
-    for (const [u, v] of [[0.18, 0.25], [0.8, 0.22], [0.2, 0.82]] as const) {
-      const [x, y] = P(u, v);
-      ctx.g.rect(x - 0.7, y - 5, 1.4, 5).fill(0x6b5a48);
-      ctx.g.ellipse(x, y - 7.5, 4, 3).fill(0x7d8f55);
-      ctx.g.ellipse(x - 1.5, y - 8.5, 2.4, 1.8).fill(0x91a466);
-    }
+    drawOlive(0.2, 0.82);
     person(ctx, 0.66, 0.84, 1);
     box(ctx, 0.84, 0.86, 0.94, 0.94, 0, 2.4, 0xe0e0dc); // technician's tool box
   }
-  lamp(ctx, P(0.77, 0.74, 5), 0xfff2c0, 0.8);
   if (hub[1] - 32 < ctx.topY) ctx.topY = hub[1] - 32;
 }
 
 function solarFarm(ctx: DrawCtx, style: ArchitectureStyle, pal: SeasonPalette): void {
   const scottish = style === 'scottish';
   pad(ctx, 0.04, 0.04, 1.96, 1.96, pal.snow ? 0xe9eef2 : scottish ? 0x7a9a6a : 0x9cb06f);
-  // fence
-  for (const [a, b] of [[P(0.05, 0.05), P(1.95, 0.05)], [P(1.95, 0.05), P(1.95, 1.95)], [P(0.05, 1.95), P(1.95, 1.95)], [P(0.05, 0.05), P(0.05, 1.95)]] as const)
+  // back fence & back corner security lights drawn BEFORE solar panels
+  for (const [a, b] of [[P(0.05, 0.05), P(1.95, 0.05)], [P(0.05, 0.05), P(0.05, 1.95)]] as const)
     line(ctx, [a[0], a[1] - 3.5], [b[0], b[1] - 3.5], 0x8e9599, 0.6);
+  for (const [u, v] of [[0.06, 0.06], [1.94, 0.06]] as const) {
+    line(ctx, P(u, v, 0), P(u, v, 9), 0x59636a, 0.8);
+    lamp(ctx, P(u, v, 9.5), 0xfff2c0, 0.8);
+  }
   // rows of tilted panels (back rows first)
   for (let r = 0; r < 4; r++) {
     const v = 0.22 + r * 0.38;
@@ -1330,22 +1372,21 @@ function solarFarm(ctx: DrawCtx, style: ArchitectureStyle, pal: SeasonPalette): 
   glowPane(ctx, [P(1.66, 1.86, 5), P(1.72, 1.86, 5), P(1.72, 1.86, 6.2), P(1.66, 1.86, 6.2)], 0x7cff7c);
   lamp(ctx, P(1.75, 1.95, 9), 0xfff2c0, 1);
   signBoard(ctx, faceL(1.62, 1.88, 1.86), 1.75, 6.6, 'GES', 0xffcc00, 0x1a1a1a, 0.6);
-  // security lights on the fence corners
-  for (const [u, v] of [[0.06, 0.06], [1.94, 0.06], [0.06, 1.94]] as const) {
-    line(ctx, P(u, v, 0), P(u, v, 9), 0x59636a, 0.8);
-    lamp(ctx, P(u, v, 9.5), 0xfff2c0, 0.8);
-  }
+  // foreground sheep / technician positioned in the front clearing (never floating on panels)
   if (scottish) {
-    // sheep keep the grass down between the rows
-    for (const [u, v] of [[0.6, 0.55], [1.3, 1.3], [0.4, 1.7]] as const) {
+    for (const [u, v] of [[0.35, 1.78], [0.85, 1.82], [1.32, 1.78]] as const) {
       const [x, y] = P(u, v, 1);
       ctx.g.ellipse(x, y, 3, 1.9).fill(0xf2f0ea);
       ctx.g.circle(x + 2.6, y - 0.7, 1.1).fill(0x2b2b2b);
     }
   } else {
-    // technician cleaning a panel
-    person(ctx, 1.05, 1.42, 2);
+    person(ctx, 1.12, 1.76, 2);
   }
+  // front fence & front security light drawn last
+  for (const [a, b] of [[P(1.95, 0.05), P(1.95, 1.95)], [P(0.05, 1.95), P(1.95, 1.95)]] as const)
+    line(ctx, [a[0], a[1] - 3.5], [b[0], b[1] - 3.5], 0x8e9599, 0.6);
+  line(ctx, P(0.06, 1.94, 0), P(0.06, 1.94, 9), 0x59636a, 0.8);
+  lamp(ctx, P(0.06, 1.94, 9.5), 0xfff2c0, 0.8);
 }
 
 function busDepot(ctx: DrawCtx, kit: CityKit, look: BuildingLook, style: ArchitectureStyle): void {

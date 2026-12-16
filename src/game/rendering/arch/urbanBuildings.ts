@@ -38,16 +38,32 @@ export function drawUrbanBuilding(ctx: DrawCtx, id: UrbanId, style: Architecture
     const glass = p.mat === 'blueGlass' || p.mat === 'clearGlass' || p.mat === 'warmGlass';
     const base = shade(mat.color, glass || p.mat === 'light' ? 1 : 1 - ctx.wear * .035);
     if (p.shape === 'gable' || p.shape === 'roof') {
-      const ext = du * (p.shape === 'gable' ? 1 : .45);
+      const factor = p.shape === 'gable' ? 1 : .45;
       const corners = [P(u0, v0, bottom), P(u1, v0, bottom), P(u1, v1, bottom), P(u0, v1, bottom)] as const;
-      const a = P(u - ext, v, top), b = P(u + ext, v, top);
-      poly(ctx, [corners[0], corners[1], b, a], shade(base, .88));
-      poly(ctx, [corners[0], corners[3], a], shade(base, .91));
-      poly(ctx, [corners[1], corners[2], b], shade(base, .72));
-      poly(ctx, [corners[3], corners[2], b, a], shade(base, 1.13));
-      if (ctx.snow) poly(ctx, [corners[3], corners[2], b, a], 0xe4edf3, .56);
-      if (ctx.detail) line(ctx, a, b, shade(base, 1.3), .75);
-      ctx.topY = Math.min(ctx.topY, a[1], b[1]);
+      if (depth > width) {
+        const ext = dv * factor;
+        const a = P(u, v - ext, top), b = P(u, v + ext, top);
+        poly(ctx, [corners[0], corners[3], b, a], shade(base, .88));
+        poly(ctx, [corners[0], corners[1], a], shade(base, .91));
+        poly(ctx, [corners[1], corners[2], b, a], shade(base, .78));
+        poly(ctx, [corners[3], corners[2], b], shade(base, 1.13));
+        if (ctx.snow) {
+          poly(ctx, [corners[1], corners[2], b, a], 0xe4edf3, .45);
+          poly(ctx, [corners[3], corners[2], b], 0xe4edf3, .56);
+        }
+        if (ctx.detail) line(ctx, a, b, shade(base, 1.3), .75);
+        ctx.topY = Math.min(ctx.topY, a[1], b[1]);
+      } else {
+        const ext = du * factor;
+        const a = P(u - ext, v, top), b = P(u + ext, v, top);
+        poly(ctx, [corners[0], corners[1], b, a], shade(base, .88));
+        poly(ctx, [corners[0], corners[3], a], shade(base, .91));
+        poly(ctx, [corners[1], corners[2], b], shade(base, .72));
+        poly(ctx, [corners[3], corners[2], b, a], shade(base, 1.13));
+        if (ctx.snow) poly(ctx, [corners[3], corners[2], b, a], 0xe4edf3, .56);
+        if (ctx.detail) line(ctx, a, b, shade(base, 1.3), .75);
+        ctx.topY = Math.min(ctx.topY, a[1], b[1]);
+      }
       continue;
     }
     if (p.shape === 'cylinder') {

@@ -2,7 +2,7 @@ import { MILITIA_CAP } from '../game/data/units';
 import { CityWork } from './CityNews';
 import { getSfxVolume, setSfxVolume } from '../app/audio';
 import { getAmbienceVolume, setAmbienceVolume } from '../app/ambience';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { SLOT_IDS, useApp } from '../app/store';
 import type { SlotId } from '../app/store';
@@ -37,8 +37,11 @@ import { Bar, CostList, Modal, Row } from './common';
 import { GRAPHICS_SETTINGS, UI_SCALES, effectiveQuality } from '../app/settings';
 import { Icon } from './icons';
 import { ObjectiveList, rewardLabel } from './QuestTracker';
-import { WorkshopPanel } from './Workshop';
 import { AtlasPanel, TourismPanel } from './Heritage';
+
+const WorkshopPanel = lazy(() =>
+  import('./Workshop').then((m) => ({ default: m.WorkshopPanel })),
+);
 
 const RESOURCES: ResourceId[] = ['wood', 'stone', 'food', 'gold', 'tools', 'research'];
 
@@ -1154,7 +1157,9 @@ export function PanelHost({ game }: { game: GameState | null }): ReactElement | 
     case 'workshop':
       return (
         <Modal title={t('panel.workshop')} onClose={close} wide>
-          <WorkshopPanel game={game} />
+          <Suspense fallback={<p className="hint" role="status">Mimarlık atölyesi yükleniyor…</p>}>
+            <WorkshopPanel game={game} />
+          </Suspense>
         </Modal>
       );
   }

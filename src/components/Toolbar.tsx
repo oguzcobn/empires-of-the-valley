@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { useApp } from '../app/store';
 import type { PanelId } from '../app/store';
@@ -22,7 +22,7 @@ const PANELS: { id: PanelId; key: TKey; group: 'city' | 'world' | 'other'; campa
   { id: 'help', key: 'panel.help', group: 'other' },
 ];
 
-export function Toolbar({ game }: { game: GameState }): ReactElement {
+export const Toolbar = memo(function Toolbar({ game }: { game: GameState }): ReactElement {
   const tool = useApp((s) => s.tool);
   const buildOpen = useApp((s) => s.buildOpen);
   const panel = useApp((s) => s.panel);
@@ -119,4 +119,4 @@ export function Toolbar({ game }: { game: GameState }): ReactElement {
       </div>
     </nav>
   );
-}
+});

@@ -1,6 +1,6 @@
 import type { ArchitectureStyle, BuildingId } from '../../core/types';
 import { P, shade } from '../iso';
-import { box, line, poly, quad, faceL, drawFlagPole, isMirroredText } from './kit';
+import { box, line, poly, quad, faceL, faceR, drawFlagPole, isMirroredText } from './kit';
 import type { DrawCtx } from './kit';
 
 // Tiny original vector lettering stays legible in cached sprites, without per-frame DOM text.
@@ -27,6 +27,7 @@ export const LETTERS: Record<string, string[]> = {
   Z: ['111', '001', '010', '100', '111'],
   D: ['110', '101', '101', '101', '110'],
   G: ['011', '100', '101', '101', '011'],
+  Q: ['010', '101', '101', '111', '011'],
 };
 function sign(
   ctx: DrawCtx,
@@ -139,35 +140,214 @@ export function drawCityBuilding(
   }
 
   if (id === 'corporate_plaza') {
+    const podiumH = 16 + level * 2;
+    const corniceTop = podiumH + 2;
     const towerH = 38 + level * 11;
     const glass = scottish ? 0x1e3a8a : 0x0284c7;
     box(ctx, 0.04, 0.04, 1.96, 1.96, 0, 1.5, scottish ? 0x94a3b8 : 0xcbd5e1);
-    poly(ctx, [P(0.14,1.38,1.6),P(0.75,1.38,1.6),P(0.75,1.86,1.6),P(0.14,1.86,1.6)], 0x38bdf8, 0.85);
-    box(ctx, 0.14, 0.14, 1.86, 1.32, 1.5, 16 + level * 2, scottish ? 0x475569 : 0xe2e8f0);
-    box(ctx, 0.1, 0.1, 1.9, 1.36, 18 + level * 2, 20 + level * 2, 0x1e293b);
-    box(ctx, 0.24, 0.18, 1.76, 1.16, 20 + level * 2, towerH, glass);
+    poly(ctx, [P(0.14, 1.38, 1.6), P(0.75, 1.38, 1.6), P(0.75, 1.86, 1.6), P(0.14, 1.86, 1.6)], 0x38bdf8, 0.85);
+    box(ctx, 0.14, 0.14, 1.86, 1.32, 1.5, podiumH, scottish ? 0x475569 : 0xe2e8f0);
+    box(ctx, 0.1, 0.1, 1.9, 1.36, podiumH, corniceTop, 0x1e293b);
+    box(ctx, 0.24, 0.18, 1.76, 1.16, corniceTop, towerH, glass);
     const front = faceL(0.24, 1.76, 1.165);
-    for (let z = 25 + level * 2; z < towerH - 4; z += 9) {
-      line(ctx, P(0.24,1.165,z),P(1.76,1.165,z),0xcbd5e1,0.9,0.8);
-      for(let u=0.3;u<1.68;u+=0.28){quad(ctx,front,u,u+0.2,z+1,z+7,0x38bdf8);ctx.lights.push([P(u,1.17,z+1),P(u+.2,1.17,z+1),P(u+.2,1.17,z+7),P(u,1.17,z+7)]);}
+    const side = faceR(0.18, 1.16, 1.765);
+    for (let z = corniceTop + 5; z < towerH - 4; z += 9) {
+      line(ctx, P(0.24, 1.165, z), P(1.76, 1.165, z), 0xcbd5e1, 0.9, 0.8);
+      line(ctx, P(1.765, 0.18, z), P(1.765, 1.16, z), 0x94a3b8, 0.8, 0.75);
+      for (let u = 0.3; u < 1.68; u += 0.28) {
+        quad(ctx, front, u, u + 0.2, z + 1, z + 7, 0x38bdf8);
+        ctx.lights.push([P(u, 1.17, z + 1), P(u + 0.2, 1.17, z + 1), P(u + 0.2, 1.17, z + 7), P(u, 1.17, z + 7)]);
+      }
+      for (let v = 0.24; v < 1.06; v += 0.28) {
+        quad(ctx, side, v, v + 0.2, z + 1, z + 7, 0x0ea5e9);
+      }
     }
-    if(level>=4){box(ctx,.22,.16,1.78,1.18,towerH-2,towerH+1,0xf1f5f9);line(ctx,P(.88,.55,towerH+2),P(1.12,.8,towerH+2),0xfacc15,1.4);}
-    line(ctx,P(1,.65,towerH),P(1,.65,towerH+14),0xe2e8f0,1.6);
-    sign(ctx,title,.32,1.33,20+level*2-8,1.33,0x0f172a);garden(2,2);return true;
+    if (level >= 4) {
+      box(ctx, 0.22, 0.16, 1.78, 1.18, towerH - 2, towerH + 1, 0xf1f5f9);
+      line(ctx, P(0.88, 0.55, towerH + 2), P(1.12, 0.8, towerH + 2), 0xfacc15, 1.4);
+    }
+    const tip = P(1, 0.65, towerH + 14);
+    line(ctx, P(1, 0.65, towerH), tip, 0xe2e8f0, 1.6);
+    if (tip[1] - 4 < ctx.topY) ctx.topY = tip[1] - 4;
+    sign(ctx, title, 0.32, 1.33, podiumH - 8, 1.33, 0x0f172a);
+    garden(2, 2);
+    return true;
   }
 
   if (id === 'aquapark') {
-    box(ctx,.04,.04,1.96,1.96,0,1.2,scottish?0xc2b8a3:0xe6d7b9);
-    poly(ctx,[P(.55,.72,1.3),P(1.88,.72,1.3),P(1.88,1.86,1.3),P(.55,1.86,1.3)],0xf8fafc);
-    poly(ctx,[P(.6,.77,1.4),P(1.83,.77,1.4),P(1.83,1.81,1.4),P(.6,1.81,1.4)],0x38bdf8);
-    poly(ctx,[P(.68,.85,1.45),P(1.45,.85,1.45),P(1.45,1.65,1.45),P(.68,1.65,1.45)],0x7dd3fc);
-    ctx.lights.push([P(.6,.77,1.4),P(1.83,.77,1.4),P(1.83,1.81,1.4),P(.6,1.81,1.4)]);
-    const towerZ=26+level*5;
-    box(ctx,.14,.14,.68,.68,1.2,towerZ,0x8c5a32);box(ctx,.1,.1,.72,.72,towerZ-6,towerZ,0xa47143);
-    poly(ctx,[P(.08,.08,towerZ),P(.74,.08,towerZ),P(.41,.41,towerZ+10)],0x6e4726);
-    const slides=[{color:0xfacc15,z:.22},{color:0xf97316,z:.5},{color:0x22c55e,z:.8},{color:0x2563eb,z:1.1}];
-    for(let s=0;s<Math.min(slides.length,2+Math.floor(level/2));s++){const slide=slides[s]!;drawWaterSlideTube(ctx,.58,.52,towerZ-4,.95,.98,towerZ*.55,1.4,1.32,slide.z,slide.color,0xffffff);}
-    sign(ctx,title,.2,1.5,30,.26,0x0284c7);garden(2,2);return true;
+    // Travertine resort deck with subtle stone tile joint lines
+    const deck = scottish ? 0xc8c0ae : 0xe9dec6;
+    box(ctx, 0.03, 0.03, 1.97, 1.97, 0, 1.2, deck);
+    for (let t = 0.25; t < 1.9; t += 0.28) {
+      line(ctx, P(t, 0.05, 1.25), P(t, 1.95, 1.25), shade(deck, 0.88), 0.5, 0.45);
+      line(ctx, P(0.05, t, 1.25), P(1.95, t, 1.25), shade(deck, 0.88), 0.5, 0.45);
+    }
+
+    // Main turquoise resort splash pool + curved shallow kids lagoon
+    poly(ctx, [P(0.58, 0.42, 1.28), P(1.88, 0.42, 1.28), P(1.88, 1.84, 1.28), P(0.58, 1.84, 1.28)], 0xf8fafc);
+    poly(ctx, [P(0.63, 0.47, 1.34), P(1.83, 0.47, 1.34), P(1.83, 1.79, 1.34), P(0.63, 1.79, 1.34)], 0x0ea5e9);
+    // Depth-shaded inner basin + sunlit water caustics
+    poly(ctx, [P(0.7, 0.54, 1.38), P(1.78, 0.54, 1.38), P(1.78, 1.72, 1.38), P(0.7, 1.72, 1.38)], 0x22d3ee, 0.62);
+    poly(ctx, [P(0.74, 0.62, 1.42), P(1.48, 0.62, 1.42), P(1.48, 1.38, 1.42), P(0.74, 1.38, 1.42)], 0x7dd3fc, 0.55);
+    for (let r = 0; r < 4; r++) {
+      const rv = 0.66 + r * 0.28;
+      line(ctx, P(0.74 + r * 0.08, rv, 1.46), P(1.62 - r * 0.06, rv + 0.08, 1.46), 0xe0f2fe, 0.9, 0.65);
+    }
+    // Kids circular splash pad on front-left of pool with water mushroom
+    const kidC = P(0.86, 1.56, 1.45);
+    ctx.g.ellipse(kidC[0], kidC[1], 11, 5.5).fill(0x38bdf8).stroke({ color: 0xf8fafc, width: 1.1 });
+    line(ctx, P(0.86, 1.56, 1.5), P(0.86, 1.56, 7.2), 0xf8fafc, 2.1);
+    const mush = P(0.86, 1.56, 7.6);
+    ctx.g.ellipse(mush[0], mush[1], 5.2, 2.7).fill(0xef4444);
+    ctx.g.circle(mush[0] - 2, mush[1] - 0.5, 0.9).fill(0xffffff);
+    ctx.g.circle(mush[0] + 1.8, mush[1] + 0.3, 0.85).fill(0xffffff);
+    ctx.g.circle(mush[0], mush[1] - 1.1, 0.8).fill(0xffffff);
+    // Subtle shimmering waterfall curtain under mushroom
+    for (const dx of [-3.5, -1.2, 1.2, 3.5]) {
+      line(ctx, [mush[0] + dx, mush[1] + 1.5], [kidC[0] + dx * 1.15, kidC[1]], 0xe0f2fe, 0.7, 0.55);
+    }
+    ctx.lights.push([P(0.64, 0.5, 1.4), P(1.82, 0.5, 1.4), P(1.82, 1.78, 1.4), P(0.64, 1.78, 1.4)]);
+
+    // Poolside sun loungers & striped resort umbrellas along the back-right deck
+    for (const [lu, lv] of [
+      [1.06, 0.24],
+      [1.36, 0.24],
+      [1.66, 0.24],
+    ] as const) {
+      box(ctx, lu - 0.08, lv - 0.08, lu + 0.08, lv + 0.1, 1.2, 2.4, 0xf8fafc);
+      box(ctx, lu - 0.07, lv - 0.07, lu + 0.07, lv - 0.01, 2.4, 3.3, 0x38bdf8);
+    }
+    for (const [pu, pv, umbColor] of [
+      [1.21, 0.2, 0x0284c7],
+      [1.54, 0.2, 0xf97316],
+    ] as const) {
+      line(ctx, P(pu, pv, 1.2), P(pu, pv, 8.8), 0x64748b, 1.1);
+      const ut = P(pu, pv, 9.2);
+      const uApex: [number, number] = [ut[0], ut[1] - 3.6];
+      poly(ctx, [[ut[0] - 7, ut[1] + 1], [ut[0], ut[1] + 3.6], uApex], umbColor);
+      poly(ctx, [[ut[0], ut[1] + 3.6], [ut[0] + 7, ut[1] + 1], uApex], 0xf8fafc);
+      poly(ctx, [[ut[0] - 7, ut[1] + 1], [ut[0] - 2.5, ut[1] - 1.5], uApex], 0xf8fafc);
+      poly(ctx, [[ut[0] + 2.5, ut[1] - 1.5], [ut[0] + 7, ut[1] + 1], uApex], umbColor);
+    }
+
+    // Modern open steel-and-timber multi-tier slide launch tower (back-left)
+    const towerZ = 28 + level * 4;
+    const midZ = towerZ * 0.56;
+    const cols: [number, number][] = [
+      [0.14, 0.14],
+      [0.64, 0.14],
+      [0.14, 0.64],
+      [0.64, 0.64],
+    ];
+    // Back steel columns & diagonal cross-bracing
+    for (const [cu, cv] of cols) {
+      line(ctx, P(cu, cv, 1.2), P(cu, cv, towerZ + 6), 0x475569, 2.2);
+      line(ctx, P(cu, cv, 1.2), P(cu, cv, towerZ + 6), 0xcbd5e1, 0.9);
+    }
+    // Zig-zag access stairs inside the open tower frame
+    for (let step = 0; step < 5; step++) {
+      const sz0 = 2.5 + step * ((towerZ - 4) / 5);
+      const sz1 = sz0 + (towerZ - 4) / 5;
+      const even = step % 2 === 0;
+      line(ctx, P(even ? 0.18 : 0.6, 0.22, sz0), P(even ? 0.6 : 0.18, 0.56, sz1), 0x94a3b8, 1.6);
+    }
+    // Mid-level timber platform + turquoise safety railings
+    box(ctx, 0.12, 0.12, 0.68, 0.68, midZ - 1.4, midZ, 0xc99c68);
+    for (const zRail of [midZ + 2.5, towerZ + 2.8]) {
+      line(ctx, P(0.12, 0.68, zRail), P(0.68, 0.68, zRail), 0xf8fafc, 1.1);
+      line(ctx, P(0.68, 0.12, zRail), P(0.68, 0.68, zRail), 0xe2e8f0, 1.1);
+    }
+    // Top launch platform + cantilevered resort white sail/hip shade roof
+    box(ctx, 0.1, 0.1, 0.7, 0.7, towerZ - 1.6, towerZ, 0xd4a973);
+    box(ctx, 0.12, 0.12, 0.68, 0.68, towerZ, towerZ + 1.4, 0x0284c7);
+    const roofZ = towerZ + 6.5;
+    const apex = P(0.4, 0.4, roofZ + 9);
+    poly(ctx, [P(0.06, 0.06, roofZ), P(0.74, 0.06, roofZ), apex], 0x0369a1);
+    poly(ctx, [P(0.06, 0.74, roofZ), P(0.74, 0.74, roofZ), apex], 0x0ea5e9);
+    poly(ctx, [P(0.74, 0.74, roofZ), P(0.74, 0.06, roofZ), apex], 0x0284c7);
+    poly(ctx, [P(0.06, 0.74, roofZ), P(0.06, 0.06, roofZ), apex], 0x38bdf8);
+    // Iconic giant tipping water bucket perched on front tower mast
+    const bkt = P(0.56, 0.56, towerZ + 4.8);
+    ctx.g.roundRect(bkt[0] - 4.2, bkt[1] - 5.2, 8.4, 6.2, 1.5).fill(0xfacc15).stroke({ color: 0xb45309, width: 0.9 });
+    ctx.g.ellipse(bkt[0], bkt[1] - 5.2, 4.2, 1.7).fill(0x38bdf8);
+    if (apex[1] - 4 < ctx.topY) ctx.topY = apex[1] - 4;
+
+    // Sweeping curved fiberglass waterslides with support stanchions & white splash foam
+    const slideCurves: { color: number; pts: [number, number, number][] }[] = [
+      // Dramatic sweeping spiral blue tube slide from top deck into far pool
+      {
+        color: 0x0284c7,
+        pts: [
+          [0.64, 0.34, towerZ - 0.5],
+          [1.08, 0.24, towerZ * 0.78],
+          [1.46, 0.56, towerZ * 0.52],
+          [1.18, 0.88, towerZ * 0.28],
+          [1.62, 1.02, 1.8],
+        ],
+      },
+      // Vibrant curving yellow boomerang/body slide
+      {
+        color: 0xfacc15,
+        pts: [
+          [0.64, 0.52, towerZ - 1.5],
+          [0.98, 0.54, towerZ * 0.68],
+          [0.92, 0.98, towerZ * 0.36],
+          [1.54, 1.34, 1.8],
+        ],
+      },
+      // Swirling coral-orange flume from mid-tier platform
+      {
+        color: 0xf97316,
+        pts: [
+          [0.52, 0.66, midZ - 0.4],
+          [0.54, 1.06, midZ * 0.68],
+          [0.96, 1.18, midZ * 0.36],
+          [1.26, 1.56, 1.8],
+        ],
+      },
+      // Emerald green speed chute (unlocked on higher levels)
+      {
+        color: 0x16a34a,
+        pts: [
+          [0.36, 0.66, midZ - 0.8],
+          [0.34, 1.08, midZ * 0.58],
+          [0.72, 1.32, midZ * 0.28],
+          [1.04, 1.66, 1.8],
+        ],
+      },
+    ];
+    const slideCount = Math.min(slideCurves.length, 3 + (level >= 3 ? 1 : 0));
+    for (let s = 0; s < slideCount; s++) {
+      const sc = slideCurves[s]!;
+      drawCurvedWaterSlide(ctx, sc.pts, sc.color);
+    }
+
+    // Tropical palm trees flanking the entrance & corner
+    for (const [tu, tv] of [
+      [0.18, 1.24],
+      [1.82, 0.22],
+    ] as const) {
+      const baseP = P(tu, tv, 1.2);
+      const topP = P(tu + 0.04, tv - 0.04, 14);
+      line(ctx, baseP, topP, 0x8a603b, 2.2);
+      for (const [dx, dy] of [
+        [-7, -1],
+        [-5, -4],
+        [0, -5],
+        [6, -3],
+        [7, 1],
+        [-2, 3],
+      ] as const) {
+        line(ctx, topP, [topP[0] + dx, topP[1] + dy], 0x2f855a, 1.6);
+      }
+    }
+
+    // Grounded Mediterranean entrance archway with crisp AQUAPARK fascia
+    for (const u of [0.08, 0.48]) box(ctx, u - 0.025, 1.78, u + 0.025, 1.88, 1.2, 13.5, 0xf8fafc);
+    box(ctx, 0.05, 1.76, 0.51, 1.9, 12.2, 14.2, 0x0284c7);
+    sign(ctx, title, 0.07, 1.9, 5.2, 0.42, 0x0369a1);
+    garden(2, 2);
+    return true;
   }
 
   const factory = id === 'factory',
@@ -224,8 +404,8 @@ export function drawCityBuilding(
         0x475569,
       );
     }
-    box(ctx, 0.24, 0.2, 0.38, 0.34, top + 3.5, top + 12, 0x78716c);
-    box(ctx, w - 0.38, 0.2, w - 0.24, 0.34, top + 3.5, top + 12, 0x78716c);
+    box(ctx, 0.24, 0.2, 0.38, 0.34, top + 7, top + 14, 0x78716c);
+    box(ctx, w - 0.38, 0.2, w - 0.24, 0.34, top + 7, top + 14, 0x78716c);
   } else {
     // Trabzon traditional red-tiled pitched roof ridge + timber cornice band
     box(ctx, 0.22, 0.22, w - 0.22, 1.02, top + 3.5, top + 6.5, 0xbf4f36);
@@ -236,6 +416,7 @@ export function drawCityBuilding(
   for (let z = 8; z < top - 4; z += 14)
     for (let u = 0.22; u < w - 0.25; u += 0.36) {
       if (id === 'fire_station' && z < 16) continue;
+      if (id !== 'fire_station' && z < 12 && u + 0.22 > w * 0.5 - 0.18 && u < w * 0.5 + 0.18) continue;
       quad(ctx, f, u, u + 0.22, z, z + 8, scottish ? 0x335c75 : 0x44768c);
       ctx.lights.push([P(u, 1.13, z), P(u + 0.22, 1.13, z), P(u + 0.22, 1.13, z + 8), P(u, 1.13, z + 8)]);
       if (id === 'hotel') {
@@ -291,8 +472,8 @@ export function drawCityBuilding(
             : 0x244a72,
   );
   if (id === 'hotel' || id === 'hospital') {
-    box(ctx, 0.65, 1.15, 1.35, 1.5, 11, 13, scottish ? 0x1e3a8a : 0x3b7481);
     for (const u of [0.68, 1.32]) box(ctx, u, 1.45, u + 0.04, 1.49, 1, 11, 0xe7e5dc);
+    box(ctx, 0.65, 1.15, 1.35, 1.5, 11, 13, scottish ? 0x1e3a8a : 0x3b7481);
   }
   if (id === 'market' || id === 'hospital' || id === 'police_station') {
     box(ctx, 0.12, 1.5, 1.88, 1.95, 1, 1.2, 0x545e68);
@@ -334,7 +515,51 @@ export function drawCityBuilding(
   return true;
 }
 
-function drawWaterSlideTube(ctx:DrawCtx,u0:number,v0:number,z0:number,um:number,vm:number,zm:number,u1:number,v1:number,z1:number,color:number,band:number):void{
-  let prev=P(u0,v0,z0);
-  for(let i=1;i<=10;i++){const t=i/10,inv=1-t;const cur=P(inv*inv*u0+2*inv*t*um+t*t*u1,inv*inv*v0+2*inv*t*vm+t*t*v1,inv*inv*z0+2*inv*t*zm+t*t*z1);line(ctx,prev,cur,shade(color,.75),4.4);line(ctx,prev,cur,i%2===0?color:band,3.1);prev=cur;}
+function drawCurvedWaterSlide(
+  ctx: DrawCtx,
+  pts: readonly [number, number, number][],
+  color: number,
+): void {
+  const sample: [number, number, number][] = [];
+  const segs = 7;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)]!;
+    const p1 = pts[i]!;
+    const p2 = pts[i + 1]!;
+    const p3 = pts[Math.min(pts.length - 1, i + 2)]!;
+    for (let s = 0; s < segs; s++) {
+      const t = s / segs;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const interp = (a: number, b: number, c: number, d: number) =>
+        0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      sample.push([
+        interp(p0[0], p1[0], p2[0], p3[0]),
+        interp(p0[1], p1[1], p2[1], p3[1]),
+        interp(p0[2], p1[2], p2[2], p3[2]),
+      ]);
+    }
+  }
+  sample.push(pts[pts.length - 1]!);
+
+  // Structural galvanized steel stanchions supporting elevated bends
+  for (let i = 4; i < sample.length - 3; i += 6) {
+    const [su, sv, sz] = sample[i]!;
+    if (sz > 5) line(ctx, P(su, sv, 1.4), P(su, sv, sz - 0.8), 0x64748b, 1.3);
+  }
+
+  // Shaded outer fiberglass shell -> main body -> bright upper highlight sheen
+  const projected = sample.map(([u, v, z]) => P(u, v, z));
+  for (let i = 1; i < projected.length; i++) {
+    const a = projected[i - 1]!;
+    const b = projected[i]!;
+    line(ctx, [a[0], a[1] + 0.8], [b[0], b[1] + 0.8], shade(color, 0.58), 5.2);
+    line(ctx, a, b, color, 4.1);
+    line(ctx, [a[0] - 0.4, a[1] - 0.8], [b[0] - 0.4, b[1] - 0.8], shade(color, 1.28), 1.5, 0.9);
+  }
+
+  // White splashdown foam where the slide enters the pool
+  const end = projected[projected.length - 1]!;
+  ctx.g.ellipse(end[0], end[1] + 1, 5.5, 2.6).fill({ color: 0xffffff, alpha: 0.78 });
+  ctx.g.ellipse(end[0] + 1.5, end[1] + 1.6, 3.2, 1.4).fill({ color: 0xe0f2fe, alpha: 0.9 });
 }

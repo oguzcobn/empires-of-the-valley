@@ -1,9 +1,9 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { PersonCard } from './PersonCard';
-import type { MouseEvent as ReactMouseEvent, ReactElement } from 'react';
+import type { CSSProperties, MouseEvent as ReactMouseEvent, ReactElement } from 'react';
 import { useApp } from '../app/store';
 import { calendar, clockHour } from '../game/core/time';
-import { nightFactor } from '../game/rendering/weather';
+import { atmosphereFor, nightFactor, weatherFor } from '../game/rendering/weather';
 import type { GameState } from '../game/core/types';
 import { defOf } from '../game/data/buildings';
 import { homeProvince } from '../game/systems/economy';
@@ -26,40 +26,105 @@ import { CityNews } from './CityNews';
 import { TopHud } from './TopHud';
 import { ValleyCanvas, getRenderer } from './ValleyCanvas';
 
-/** Clickable overview map for quickly moving the camera around the valley. */
+/** Clickable overview map rendered on a lightweight 2D canvas (avoids 1,000+ SVG DOM nodes). */
 const RadarMinimap = memo(function RadarMinimap({ game }: { game: GameState }): ReactElement {
   const focusOn = useApp((s) => s.focusOn);
   const selectedId = useApp((s) => s.selectedBuildingId);
   const openPanel = useApp((s) => s.openPanel);
   const province = homeProvince(game);
   const { width, height, tiles, buildings } = province;
-  const tileRects = useMemo(
-    () =>
-      tiles.map((tile, index) => {
-        const x = index % width;
-        const y = Math.floor(index / width);
-        if (tile.road) {
-          return <rect key={index} x={x} y={y} width={1.05} height={1.05} fill={tile.paved ? '#525866' : '#c2a675'} />;
-        }
-        const color = tile.terrain === 'water' || tile.terrain === 'lake' ? '#1f6f9f'
-          : tile.terrain === 'forest' ? '#234721'
-            : tile.terrain === 'stone' || tile.terrain === 'rocky' || tile.terrain === 'mountain' ? '#7c8288'
-              : tile.terrain === 'sand' ? '#d8c38a'
-                : tile.terrain === 'hill' || tile.terrain === 'terrace' ? '#71864a'
-                  : null;
-        return color ? <rect key={index} x={x} y={y} width={1.05} height={1.05} fill={color} /> : null;
-      }),
-    [tiles, width],
-  );
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const terrainRef = useRef<HTMLCanvasElement | null>(null);
 
-  const handleMapClick = (e: ReactMouseEvent<SVGSVGElement>): void => {
+  // Cache static terrain + roads into an offscreen pixel buffer whenever tiles change.
+  useEffect(() => {
+    const off = terrainRef.current ?? document.createElement('canvas');
+    terrainRef.current = off;
+    const scale = 3;
+    const cw = width * scale;
+    const ch = height * scale;
+    if (off.width !== cw || off.height !== ch) {
+      off.width = cw;
+      off.height = ch;
+    }
+    const ctx = off.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#4e7942';
+    ctx.fillRect(0, 0, cw, ch);
+    for (let i = 0; i < tiles.length; i++) {
+      const tile = tiles[i]!;
+      const x = (i % width) * scale;
+      const y = Math.floor(i / width) * scale;
+      if (tile.road) {
+        ctx.fillStyle = tile.paved ? '#5c6270' : '#c8ad7c';
+        ctx.fillRect(x, y, scale, scale);
+        continue;
+      }
+      const color =
+        tile.terrain === 'water' || tile.terrain === 'lake'
+          ? '#2e7da8'
+          : tile.terrain === 'forest'
+            ? '#2d572a'
+            : tile.terrain === 'stone' || tile.terrain === 'rocky' || tile.terrain === 'mountain'
+              ? '#858a8e'
+              : tile.terrain === 'sand'
+                ? '#dbc68f'
+                : tile.terrain === 'hill' || tile.terrain === 'terrace'
+                  ? '#7a9051'
+                  : null;
+      if (color) {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, y, scale, scale);
+      }
+    }
+  }, [tiles, width, height]);
+
+  // Composite cached terrain + current building footprints onto the visible canvas.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const terrain = terrainRef.current;
+    if (!canvas || !terrain) return;
+    const scale = 3;
+    const cw = width * scale;
+    const ch = height * scale;
+    if (canvas.width !== cw || canvas.height !== ch) {
+      canvas.width = cw;
+      canvas.height = ch;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(terrain, 0, 0);
+    for (const building of buildings) {
+      const [bw, bh] = defOf(building).footprint;
+      const selected = building.id === selectedId;
+      ctx.fillStyle = selected
+        ? '#ffd54f'
+        : building.definitionId === 'town_center'
+          ? '#e89524'
+          : building.definitionId === 'shipyard' || building.definitionId === 'airport'
+            ? '#38bdf8'
+            : building.definitionId === 'hotel'
+              ? '#a78bfa'
+              : '#f4e8ce';
+      const rx = building.x * scale;
+      const ry = building.y * scale;
+      const rw = Math.max(1.4, bw) * scale;
+      const rh = Math.max(1.4, bh) * scale;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeStyle = selected ? '#ffffff' : '#2a2117';
+      ctx.lineWidth = selected ? 1.8 : 0.8;
+      ctx.strokeRect(rx, ry, rw, rh);
+    }
+  }, [tiles, buildings, selectedId, width, height]);
+
+  const handleMapClick = (e: ReactMouseEvent<HTMLCanvasElement>): void => {
     const rect = e.currentTarget.getBoundingClientRect();
     const xRatio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
     const yRatio = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
     focusOn(Math.min(width - 1, Math.floor(xRatio * width)), Math.min(height - 1, Math.floor(yRatio * height)));
   };
 
-  const handleMapKeyDown = (e: React.KeyboardEvent<SVGSVGElement>): void => {
+  const handleMapKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>): void => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       focusOn(Math.floor(width / 2), Math.floor(height / 2));
@@ -74,38 +139,15 @@ const RadarMinimap = memo(function RadarMinimap({ game }: { game: GameState }): 
           Harita
         </button>
       </div>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
+      <canvas
+        ref={canvasRef}
         className="radar-svg"
         onClick={handleMapClick}
         onKeyDown={handleMapKeyDown}
         role="button"
         tabIndex={0}
         aria-label="Vadi mini haritası. Tıklayarak kamerayı o noktaya taşı."
-      >
-        <rect x={0} y={0} width={width} height={height} fill="#365c32" />
-        {tileRects}
-        {buildings.map((building) => {
-          const [buildingWidth, buildingHeight] = defOf(building).footprint;
-          const selected = building.id === selectedId;
-          const fill = selected ? '#ffd54f'
-            : building.definitionId === 'town_center' ? '#f59e0b'
-              : building.definitionId === 'shipyard' || building.definitionId === 'airport' ? '#38bdf8'
-                : building.definitionId === 'hotel' ? '#a78bfa' : '#e8dcc4';
-          return (
-            <rect
-              key={building.id}
-              x={building.x}
-              y={building.y}
-              width={Math.max(1.4, buildingWidth)}
-              height={Math.max(1.4, buildingHeight)}
-              fill={fill}
-              stroke={selected ? '#fff' : '#1b1b18'}
-              strokeWidth={selected ? 0.6 : 0.25}
-            />
-          );
-        })}
-      </svg>
+      />
     </section>
   );
 });
@@ -222,10 +264,22 @@ export function GameScreen({ game }: { game: GameState }): ReactElement {
     state.selectPerson(null);
   };
   useShortcuts();
-  const season = calendar(game.tick).season;
+  const cal = calendar(game.tick);
+  const hour = clockHour(game.tick);
+  const night = nightFactor(hour);
+  const weather = weatherFor(game.seed, cal.day, cal.season);
+  const atmo = atmosphereFor(hour, weather, night);
   return (
-    <main className={`game-screen season-${season} tool-${tool.kind}${buildOpen ? ' build-catalog-open' : ''}`}
-      style={{ '--sky-night': nightFactor(clockHour(game.tick)) } as React.CSSProperties}>
+    <main
+      className={`game-screen season-${cal.season} tool-${tool.kind}${buildOpen ? ' build-catalog-open' : ''}`}
+      style={
+        {
+          '--sky-night': night,
+          '--sky-warm': atmo.warmth,
+          '--sky-stars': atmo.starAlpha,
+        } as CSSProperties
+      }
+    >
       <ValleyCanvas />
       <TopHud game={game} />
       <SurpriseMarker game={game} />

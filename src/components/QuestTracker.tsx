@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import type { ReactElement } from 'react';
 import { useApp } from '../app/store';
 import type { GameState, Objective, Quest } from '../game/core/types';
@@ -88,7 +88,7 @@ function miraHint(game: GameState, questId: string | null): TKey {
   return questId ? (`quest.${questId}.hint` as TKey) : 'mira.free';
 }
 
-export function QuestTracker({ game }: { game: GameState }): ReactElement | null {
+export const QuestTracker = memo(function QuestTracker({ game }: { game: GameState }): ReactElement | null {
   const [open, setOpen] = useState(true);
   const openPanel = useApp((s) => s.openPanel);
   if (game.mode !== 'campaign') return null;
@@ -138,4 +138,4 @@ export function QuestTracker({ game }: { game: GameState }): ReactElement | null
       )}
     </section>
   );
-}
+});

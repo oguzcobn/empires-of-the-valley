@@ -2,7 +2,7 @@ import 'pixi.js/unsafe-eval';
 import { Application, Container, CullerPlugin, Graphics, Sprite, extensions } from 'pixi.js';
 import type { Texture, Ticker } from 'pixi.js';
 import { mix } from './arch/kit';
-import { nightFactor, weatherFor } from './weather';
+import { atmosphereFor, nightFactor, weatherFor } from './weather';
 import type { Weather } from './weather';
 
 extensions.add(CullerPlugin);
@@ -124,6 +124,10 @@ export interface RendererStats {
   trafficStep?: number;
   /** Beach-goers, swimmers and sailing boats. */
   waterLife?: number;
+  /** Buildings currently cached as GPU textures. */
+  cachedBodies?: number;
+  /** Active smoke sprites currently in flight vs free pool. */
+  poolFree?: number;
 }
 
 interface BuildingView {
@@ -142,6 +146,9 @@ interface BuildingView {
   seed: number;
   /** Turbine rotors, rotated every frame. */
   rotors: Graphics[];
+  /** Lazy night-glow layer: built on demand when night falls so daytime avoids 2x building draws. */
+  glowBuilt: boolean;
+  glowPending?: { b: BuildingInstance; pal: SeasonPalette; detail: ArtDetail; swapped: boolean; landmarkSite: boolean };
 }
 interface PropView {
   c: Container;
@@ -201,12 +208,17 @@ interface TrafficCar {
   speed: number;
 }
 interface Particle {
-  g: Graphics;
+  s: Sprite;
   life: number;
+  maxLife: number;
+  vx: number;
+  vy: number;
+  baseScale: number;
 }
 interface BirdSprite {
   c: Container;
-  g: Graphics;
+  s: Sprite;
+  frame: number;
   cx: number;
   cy: number;
   rx: number;
@@ -214,6 +226,25 @@ interface BirdSprite {
   angle: number;
   speed: number;
   phase: number;
+}
+interface WaterCell {
+  x: number;
+  y: number;
+  ox: number;
+  oy: number;
+  coastTop: boolean;
+  coastLeft: boolean;
+  coastRight: boolean;
+  coastBottom: boolean;
+  depth: number;
+  lake: boolean;
+}
+interface CloudShadow {
+  s: Sprite;
+  x: number;
+  y: number;
+  speed: number;
+  baseAlpha: number;
 }
 
 const MIN_ZOOM = 0.24;
@@ -263,6 +294,7 @@ export class ValleyRenderer {
   private under = new Graphics();
   private transportGround = new Graphics();
   private objects = new Container();
+  private readonly cloudsLayer = new Container();
   private readonly airLayer = new Container();
   private trafficCacheTiles: Province['tiles'] | null = null;
   private cachedLinkedRoads: [number, number][] = [];
@@ -277,11 +309,15 @@ export class ValleyRenderer {
   private waterLife = new WaterLife(this.objects);
   private ghost = new Graphics();
   private fx = new Container();
-  private drops: { g: Graphics; x: number; y: number; v: number; d: number }[] = [];
+  private drops: { s: Sprite; x: number; y: number; v: number; d: number }[] = [];
+  private dropPool: Sprite[] = [];
+  private smokePool: Sprite[] = [];
+  private cloudShadows: CloudShadow[] = [];
   private dropKind: Weather = 'clear';
   private atlas = new Map<string, { tex: Texture; x: number; y: number }>();
   private night = 0;
   private tintKey = -1;
+  private cloudAlpha = 0;
   private fpsSamples: number[] = [];
   private lowFpsAt = -1e9;
   private size = 32;
@@ -308,7 +344,9 @@ export class ValleyRenderer {
   private birds: BirdSprite[] = [];
   private lastTiles: Tile[] | null = null;
   private lastSeason: Season | null = null;
+  private lastBuildingsRef: BuildingInstance[] | null = null;
   private waterTiles: [number, number][] = [];
+  private waterCells: WaterCell[] = [];
   private roadTiles: [number, number][] = [];
   private hover: { x: number; y: number } | null = null;
   private time = 0;
@@ -317,6 +355,7 @@ export class ValleyRenderer {
   /** Building layout the current draw order was computed for. */
   private depthKey = '';
   private ghostSig = '';
+  private overlayKey = '';
   private pointers = new Map<number, { x: number; y: number }>();
   private drag: { lastX: number; lastY: number; moved: boolean; button: number; paint: boolean } | null = null;
   private pinch: { dist: number } | null = null;
@@ -402,7 +441,9 @@ export class ValleyRenderer {
     canvas.setAttribute('aria-label', 'Vadi haritası');
     host.appendChild(canvas);
     r.objects.sortableChildren = true;
-    r.world.addChild(r.ground, r.waterFx, r.transportGround, r.under, r.objects, r.airLayer, r.ghost);
+    r.cloudsLayer.eventMode = 'none';
+    r.fx.eventMode = 'none';
+    r.world.addChild(r.ground, r.waterFx, r.transportGround, r.under, r.objects, r.cloudsLayer, r.airLayer, r.ghost);
     r.app.stage.addChild(r.world, r.fx);
     r.bindInput(canvas);
     const first = r.view();
@@ -432,6 +473,7 @@ export class ValleyRenderer {
       this.waterLife.destroy();
       for (const bv of this.buildingViews.values()) {
         if (bv.body.isCachedAsTexture) bv.body.cacheAsTexture(false);
+        if (bv.glow.isCachedAsTexture) bv.glow.cacheAsTexture(false);
       }
       this.buildingViews.clear();
       this.propViews.clear();
@@ -441,6 +483,10 @@ export class ValleyRenderer {
       this.fadingCars.length = 0;
       this.militiaSprites.length = 0;
       this.particles.length = 0;
+      this.smokePool.length = 0;
+      this.drops.length = 0;
+      this.dropPool.length = 0;
+      this.cloudShadows.length = 0;
       this.boats.length = 0;
       this.birds.length = 0;
       this.prov = null;
@@ -454,6 +500,8 @@ export class ValleyRenderer {
   }
 
   getStats(): RendererStats {
+    let cachedBodies = 0;
+    for (const bv of this.buildingViews.values()) if (bv.body.isCachedAsTexture) cachedBodies++;
     return {
       fps: Math.round(this.app.ticker.FPS),
       night: Math.round(this.night * 100) / 100,
@@ -468,6 +516,8 @@ export class ValleyRenderer {
       trafficOverlaps: this.trafficOverlaps,
       trafficStep: Math.round(this.trafficStep * 1000) / 1000,
       waterLife: this.waterLife.count,
+      cachedBodies,
+      poolFree: this.smokePool.length + this.dropPool.length,
     };
   }
 
@@ -789,6 +839,7 @@ export class ValleyRenderer {
     // separate visual hour previously left the city sunny after 19:00.
     this.updateLight(view, clockHour(view.game.tick), dt);
     this.updateWeather(view, cal.day, cal.season, dt, motion);
+    this.updateClouds(view, p, dt, motion);
     this.watchFps(view);
     this.syncBuildings(view, p, pal, cal.season, dt, motion);
     const workerStep = motion ? (dt / 1000) * Math.min(1.35, SPEED_FACTOR[view.game.speed] ?? 0) : 0;
@@ -815,22 +866,44 @@ export class ValleyRenderer {
 
     if (motion) {
       this.waterTimer += dt;
-      if (this.waterTimer > 140) {
+      if (this.waterTimer > 48) {
         this.waterTimer = 0;
         this.drawWater(pal);
       }
+      const bounds = this.visibleWorldBounds(80);
       for (const prop of this.propViews.values()) {
-        if (prop.sway) prop.sway.skew.x = Math.sin(this.time / 900 + prop.phase) * 0.035;
+        if (!prop.sway) continue;
+        const px = prop.c.x;
+        const py = prop.c.y;
+        if (px < bounds.minX || px > bounds.maxX || py < bounds.minY || py > bounds.maxY) continue;
+        prop.sway.skew.x = Math.sin(this.time / 900 + prop.phase) * 0.035;
       }
     }
   };
+
+  /** Current camera viewport in world coordinates (with optional pixel margin) for culling. */
+  private visibleWorldBounds(margin = 96): { minX: number; maxX: number; minY: number; maxY: number } {
+    const s = Math.max(0.05, this.world.scale.x);
+    const { width, height } = this.app.screen;
+    return {
+      minX: (-this.world.x) / s - margin,
+      maxX: (width - this.world.x) / s + margin,
+      minY: (-this.world.y) / s - margin,
+      maxY: (height - this.world.y) / s + margin,
+    };
+  }
 
   private syncGround(p: Province, pal: SeasonPalette): void {
     const g = this.ground;
     g.clear();
     this.waterTiles = [];
+    this.waterCells = [];
     this.roadTiles = [];
     this.pavedRoadTiles = [];
+    const isLand = (nx: number, ny: number): boolean => {
+      const a = tileAt(p, nx, ny);
+      return !!a && a.terrain !== 'water' && a.terrain !== 'lake';
+    };
     // painter's order along diagonals so raised tiles and their cliffs overlap correctly
     const detail = this.view()?.detail ?? 2;
     for (let sum = 0; sum <= p.width + p.height - 2; sum++)
@@ -845,6 +918,17 @@ export class ValleyRenderer {
           const n = tileAt(p, nx, ny);
           return !!n?.road && n.roadType !== 'bridge';
         };
+        const wet = t.terrain === 'water' || t.terrain === 'lake';
+        const coastNegX = wet && isLand(x - 1, y);
+        const coastNegY = wet && isLand(x, y - 1);
+        const coastPosX = wet && isLand(x + 1, y);
+        const coastPosY = wet && isLand(x, y + 1);
+        const anyCoast = coastNegX || coastNegY || coastPosX || coastPosY;
+        const nearCoast = wet && !anyCoast && (
+          isLand(x - 1, y - 1) || isLand(x + 1, y - 1) || isLand(x - 1, y + 1) || isLand(x + 1, y + 1) ||
+          isLand(x - 2, y) || isLand(x + 2, y) || isLand(x, y - 2) || isLand(x, y + 2)
+        );
+        const waterDepth = anyCoast ? 0 : nearCoast ? 1 : 2;
         drawGroundTile(
           g,
           x,
@@ -859,6 +943,13 @@ export class ValleyRenderer {
             frontRight: tileAt(p, x + 1, y)?.height ?? -1,
             // built-up ground and streets are held up by masonry, not bare earth
             urban: t.road || !!t.buildingId || !!tileAt(p, x, y + 1)?.road || !!tileAt(p, x + 1, y)?.road,
+            backLeftHigher: (tileAt(p, x - 1, y)?.height ?? t.height) > t.height,
+            backRightHigher: (tileAt(p, x, y - 1)?.height ?? t.height) > t.height,
+            coastNegX,
+            coastNegY,
+            coastPosX,
+            coastPosY,
+            waterDepth,
           },
           t.roadType,
           detail,
@@ -874,7 +965,21 @@ export class ValleyRenderer {
             ? { start: landRoad(alongY ? x : x - 1, alongY ? y - 1 : y), end: landRoad(alongY ? x : x + 1, alongY ? y + 1 : y) }
             : undefined,
         );
-        if ((t.terrain === 'water' || t.terrain === 'lake') && !t.road) this.waterTiles.push([x, y]);
+        if (wet && !t.road) {
+          this.waterTiles.push([x, y]);
+          this.waterCells.push({
+            x,
+            y,
+            ox: isoX(x, y),
+            oy: isoY(x, y),
+            coastTop: coastNegY,
+            coastLeft: coastNegX,
+            coastRight: coastPosX,
+            coastBottom: coastPosY,
+            depth: waterDepth,
+            lake: t.terrain === 'lake',
+          });
+        }
         if (t.road) this.roadTiles.push([x, y]);
         if (t.road && t.paved && t.roadType === 'dirt') this.pavedRoadTiles.push([x, y]);
       }
@@ -884,34 +989,86 @@ export class ValleyRenderer {
   private drawWater(pal: SeasonPalette): void {
     const g = this.waterFx;
     g.clear();
-    // Three layered travelling ripples + a shoreline foam response. Visual
-    // wave physics only; water tiles remain deterministic for game simulation.
-    const t = this.time / 1300;
-    const p = this.prov;
-    for (const [x, y] of this.waterTiles) {
-      const ox = isoX(x, y);
-      const oy = isoY(x, y);
-      const phase = t + x * 0.42 + y * 0.65;
-      const swell = Math.sin(phase) * 2.5;
-      for (let layer = 0; layer < 3; layer++) {
-        const shift = Math.sin(phase + layer * 1.3) * (2.5 + layer);
-        const yy = oy + 8 + layer * 6 + swell * 0.5;
-        g.moveTo(ox - 14 + shift, yy)
-          .lineTo(ox - 4 + shift, yy + 4.5)
-          .lineTo(ox + 8 + shift, yy - 0.2)
-          .stroke({ color: pal.waterLight, width: layer === 1 ? 1.45 : 0.85,
-            alpha: 0.18 + (Math.sin(phase + layer) + 1) * 0.17 });
+    if (!this.waterCells.length) return;
+    // Viewport culling skips offscreen water tiles; precomputed shoreline flags avoid tileAt() lookups.
+    const bounds = this.visibleWorldBounds(84);
+    const t = this.time / 950;
+    const layers = this.opts.cacheBodies ? 2 : 3;
+    const overcast = this.dropKind === 'overcast' || this.dropKind === 'rain';
+    const glintCol = this.night > 0.45 ? 0xd9ecff : 0xfffce8;
+    const troughCol = 0x10364c;
+    const foamCol = 0xf2fbff;
+
+    for (const cell of this.waterCells) {
+      const { x, y, ox, oy, depth, lake } = cell;
+      if (ox < bounds.minX || ox > bounds.maxX || oy < bounds.minY || oy > bounds.maxY) continue;
+      const waveSpeed = lake ? 0.65 : 1.0;
+      const phase = t * waveSpeed + x * 0.56 + y * 0.78;
+      const cross = t * 0.48 - x * 0.38 + y * 0.62;
+      const swell = Math.sin(phase) * (lake ? 1.5 : 2.6);
+
+      // 1. Rolling multi-frequency Bezier wave crests with subtle dark troughs beneath
+      for (let layer = 0; layer < layers; layer++) {
+        const lp = phase + layer * 1.45;
+        const shift = Math.sin(lp) * (3.2 + layer * 1.1) + Math.cos(cross + layer) * 1.2;
+        const yy = oy + 7.5 + layer * 6.8 + swell * 0.52;
+        const crestH = (lake ? 1.8 : 2.8) * Math.sin(lp * 0.8 + 0.6);
+        const alpha = (depth === 0 ? 0.24 : 0.16) + (Math.sin(lp) + 1) * 0.15;
+        // Subtle shadow trough just below the crest for liquid depth relief
+        if (layer === 1 && !lake) {
+          g.moveTo(ox - 13 + shift, yy + 1.8)
+            .quadraticCurveTo(ox - 2 + shift, yy + 3.6 + crestH * 0.35, ox + 11 + shift, yy + 1.4)
+            .stroke({ color: troughCol, width: 1.4, alpha: 0.14 });
+        }
+        // Sunlit curved water ripple crest
+        g.moveTo(ox - 15 + shift, yy + 0.6)
+          .quadraticCurveTo(ox - 2 + shift, yy - crestH, ox + 12 + shift, yy + 0.4)
+          .stroke({
+            color: pal.waterLight,
+            width: layer === 1 ? 1.45 : 0.9,
+            alpha,
+            cap: 'round',
+          });
       }
-      if (p) {
-        const coast = (dx: number, dy: number): boolean => {
-          const a = tileAt(p, x + dx, y + dy);
-          return !!a && a.terrain !== 'water' && a.terrain !== 'lake';
+
+      // 2. Shimmering sunlit / moonlit caustic glints sparkling on wave peaks
+      if (!overcast && ((x * 7 + y * 13) % 3 !== 0)) {
+        const sparkle = Math.pow(Math.max(0, Math.sin(t * 1.9 + x * 1.7 + y * 2.3)), 5);
+        if (sparkle > 0.18) {
+          const sx = ox + Math.sin(cross) * 9;
+          const sy = oy + 14 + Math.cos(phase) * 4.5;
+          const sr = 1.6 + sparkle * 2.8;
+          g.moveTo(sx - sr, sy).lineTo(sx + sr, sy)
+            .stroke({ color: glintCol, width: 1.0, alpha: sparkle * 0.72, cap: 'round' });
+          g.circle(sx, sy, 0.75 + sparkle * 0.7).fill({ color: 0xffffff, alpha: sparkle * 0.82 });
+        }
+      }
+
+      // 3. Lapping dual-wave coastal surf & lacy breaking foam along all 4 shoreline edges
+      const hasCoast = cell.coastTop || cell.coastLeft || cell.coastRight || cell.coastBottom;
+      if (hasCoast) {
+        const lap1 = (Math.sin(phase * 1.15) + 1) * 0.5; // 0..1 advancing toward shore
+        const lap2 = (Math.sin(phase * 1.15 + Math.PI) + 1) * 0.5;
+        const drawSurfEdge = (ax: number, ay: number, bx: number, by: number, inX: number, inY: number): void => {
+          // Outer breaking foam ribbon lapping gently onto the coast
+          const d1 = 0.08 + lap1 * 0.24;
+          const a1 = 0.18 + (1 - lap1) * 0.44;
+          const mx = (ax + bx) * 0.5 + inX * (d1 * 1.18);
+          const my = (ay + by) * 0.5 + inY * (d1 * 1.18);
+          g.moveTo(ax + inX * d1, ay + inY * d1)
+            .quadraticCurveTo(mx, my, bx + inX * d1, by + inY * d1)
+            .stroke({ color: foamCol, width: 1.85, alpha: a1, cap: 'round' });
+          // Secondary trailing foam line further out
+          const d2 = 0.14 + lap2 * 0.34;
+          const a2 = 0.10 + (1 - lap2) * 0.26;
+          g.moveTo(ax + inX * d2, ay + inY * d2)
+            .quadraticCurveTo((ax + bx) * 0.5 + inX * (d2 * 1.1), (ay + by) * 0.5 + inY * (d2 * 1.1), bx + inX * d2, by + inY * d2)
+            .stroke({ color: pal.waterLight, width: 1.05, alpha: a2, cap: 'round' });
         };
-        const foamAlpha = 0.22 + Math.abs(Math.sin(phase)) * 0.22;
-        if (coast(0, -1)) g.moveTo(ox, oy + 2).lineTo(ox + 19, oy + 12)
-          .stroke({ color: 0xe9f8fb, width: 1.5, alpha: foamAlpha });
-        if (coast(-1, 0)) g.moveTo(ox - 19, oy + 12).lineTo(ox, oy + 2)
-          .stroke({ color: 0xe9f8fb, width: 1.5, alpha: foamAlpha });
+        if (cell.coastTop) drawSurfEdge(ox + 2, oy + 1.5, ox + 28, oy + 14.5, -14, 7.5);
+        if (cell.coastLeft) drawSurfEdge(ox - 28, oy + 14.5, ox - 2, oy + 1.5, 14, 7.5);
+        if (cell.coastRight) drawSurfEdge(ox + 28, oy + 17.5, ox + 2, oy + 30.5, -14, -7.5);
+        if (cell.coastBottom) drawSurfEdge(ox - 2, oy + 30.5, ox - 28, oy + 17.5, 14, -7.5);
       }
     }
   }
@@ -1031,6 +1188,7 @@ export class ValleyRenderer {
           kind: b.definitionId,
           seed: buildingArtSeed(b.id),
           rotors: [],
+          glowBuilt: false,
         };
         this.buildingViews.set(b.id, bv);
       }
@@ -1052,36 +1210,43 @@ export class ValleyRenderer {
       if (flagNow && motion)
         bv.flags.forEach((fg, i) => drawFlag(fg, this.time / 160 + b.x + i, bv!.info.flags[i]?.color ?? COLORS.flag));
 
-      // chimney smoke while the building is in use
+      // chimney smoke while the building is in use (pooled soft radial sprites)
       const anchor = isBuilt(b) && b.connected ? (bv.info.smoke[0] ?? null) : null;
       const inUse = b.definitionId === 'lumber_camp' ? isOperating(b) : true;
       if (anchor && inUse && motion && view.game.speed > 0 && this.particles.length < 90) {
         bv.smokeTimer -= dt;
         if (bv.smokeTimer <= 0) {
           bv.smokeTimer = 420 + Math.random() * 260;
-          const g = new Graphics().circle(0, 0, 2.6).fill({ color: COLORS.smoke, alpha: 0.8 });
-          g.position.set(bv.c.x + anchor[0] * bv.c.scale.x, bv.c.y + anchor[1]);
-          g.zIndex = bv.c.zIndex + 0.5;
-          this.objects.addChild(g);
-          this.particles.push({ g, life: 1 });
+          this.spawnSmoke(
+            bv.c.x + anchor[0] * bv.c.scale.x,
+            bv.c.y + anchor[1],
+            bv.c.zIndex + 0.5,
+            COLORS.smoke,
+            0.55,
+            1,
+          );
         }
       }
     }
-    const depthKey = p.buildings.map((b) => `${b.id}:${b.x},${b.y}`).join('|');
-    if (depthKey !== this.depthKey) {
-      this.depthKey = depthKey;
-      const depths = buildingDepths(p.buildings.map((b) => {
-        const [w, h] = footprintOf(b);
-        return { id: b.id, x: b.x, y: b.y, w, h };
-      }));
-      for (const b of p.buildings) {
-        const bv = this.buildingViews.get(b.id);
-        if (bv) bv.c.zIndex = depths.get(b.id) ?? bv.c.zIndex;
+    if (p.buildings !== this.lastBuildingsRef) {
+      this.lastBuildingsRef = p.buildings;
+      const depthKey = p.buildings.map((b) => `${b.id}:${b.x},${b.y}`).join('|');
+      if (depthKey !== this.depthKey) {
+        this.depthKey = depthKey;
+        const depths = buildingDepths(p.buildings.map((b) => {
+          const [w, h] = footprintOf(b);
+          return { id: b.id, x: b.x, y: b.y, w, h };
+        }));
+        for (const b of p.buildings) {
+          const bv = this.buildingViews.get(b.id);
+          if (bv) bv.c.zIndex = depths.get(b.id) ?? bv.c.zIndex;
+        }
       }
     }
     for (const [id, bv] of this.buildingViews) {
       if (!seen.has(id)) {
         if (bv.body.isCachedAsTexture) bv.body.cacheAsTexture(false);
+        if (bv.glow.isCachedAsTexture) bv.glow.cacheAsTexture(false);
         bv.c.destroy({ children: true });
         this.buildingViews.delete(id);
       }
@@ -1128,16 +1293,21 @@ export class ValleyRenderer {
       extra.moveTo(cx, bounds.y + bounds.height).lineTo(cx, topY - 26).lineTo(cx - 34, topY - 22).stroke({ color: 0xb5892f, width: 2 });
       extra.moveTo(cx - 30, topY - 22).lineTo(cx - 30, topY - 4).stroke({ color: 0x3a2a1c, width: 0.8 });
     }
+    if (bv.glow.isCachedAsTexture) bv.glow.cacheAsTexture(false);
     bv.glow.clear();
-    // The illuminated version paints each window before subsequent roof/occluder
-    // geometry. Alpha blends with the unlit version, preserving all window depth.
-    if (isBuilt(b) && !landmarkSite) drawStyledBuilding(bv.glow, b, pal, detail, seed, true, isSwapped(b));
+    bv.glowBuilt = false;
+    bv.glowPending =
+      isBuilt(b) && !landmarkSite && bv.info.lights.length > 0
+        ? { b, pal, detail, swapped: isSwapped(b), landmarkSite }
+        : undefined;
+    if (this.night > 0.02 && bv.glowPending) this.ensureGlowBuilt(bv);
     bv.glow.alpha = Math.min(1, this.night * 1.1);
-    bv.glow.visible = this.night > 0.02 && isBuilt(b) && b.connected;
-    if (this.opts.cacheBodies && landmarkSite && bv.body.isCachedAsTexture) bv.body.cacheAsTexture(false);
-    if (this.opts.cacheBodies && !landmarkSite) {
+    bv.glow.visible = this.night > 0.02 && bv.glowBuilt && isBuilt(b) && b.connected;
+    const cacheable = this.opts.cacheBodies && !landmarkSite && b.state === 'active';
+    if (!cacheable && bv.body.isCachedAsTexture) bv.body.cacheAsTexture(false);
+    if (cacheable) {
       if (bv.body.isCachedAsTexture) bv.body.updateCacheTexture();
-      else bv.body.cacheAsTexture({ resolution: 2, antialias: true });
+      else bv.body.cacheAsTexture({ resolution: this.opts.resolution >= 2 ? 2 : 1.5, antialias: this.opts.antialias });
     }
     this.tintKey = -1;
     const height = bv.info.height;
@@ -1229,21 +1399,69 @@ export class ValleyRenderer {
     });
   }
 
-  /** Pre-rendered texture for a repeated prop (trees, rocks): one draw call batch, not a Graphics each. */
-  private sprite(key: string, draw: (g: Graphics) => void): Sprite {
+  /** Generates the depth-correct illuminated building pass lazily only once night approaches. */
+  private ensureGlowBuilt(bv: BuildingView): void {
+    if (bv.glowBuilt || !bv.glowPending) return;
+    const { b, pal, detail, swapped } = bv.glowPending;
+    bv.glow.clear();
+    drawStyledBuilding(bv.glow, b, pal, detail, bv.seed, true, swapped);
+    if (this.opts.cacheBodies && b.state === 'active') {
+      bv.glow.cacheAsTexture({ resolution: this.opts.resolution >= 2 ? 2 : 1.5, antialias: this.opts.antialias });
+    }
+    bv.glowBuilt = true;
+  }
+
+  /** Shared generated texture cached in this.atlas (particles, weather drops, cloud shadows, birds). */
+  private sharedTexture(key: string, draw: (g: Graphics) => void, resolution = 2): { tex: Texture; x: number; y: number } {
     let entry = this.atlas.get(key);
     if (!entry) {
       const g = new Graphics();
       draw(g);
       const bounds = g.getLocalBounds();
-      const tex = this.app.renderer.generateTexture({ target: g, resolution: 2, antialias: true });
+      const tex = this.app.renderer.generateTexture({ target: g, resolution, antialias: true });
       g.destroy();
       entry = { tex, x: bounds.x, y: bounds.y };
       this.atlas.set(key, entry);
     }
+    return entry;
+  }
+
+  /** Pre-rendered texture for a repeated prop (trees, rocks): one draw call batch, not a Graphics each. */
+  private sprite(key: string, draw: (g: Graphics) => void): Sprite {
+    const entry = this.sharedTexture(key, draw, 2);
     const s = new Sprite(entry.tex);
     s.position.set(entry.x, entry.y);
     return s;
+  }
+
+  /** Spawns a soft radial smoke puff from the reusable Sprite pool (zero GC churn). */
+  private spawnSmoke(x: number, y: number, zIndex: number, tint: number, baseScale: number, maxLife: number): void {
+    const entry = this.sharedTexture('fx|smoke', (g) => {
+      g.circle(0, 0, 7).fill({ color: 0xffffff, alpha: 0.16 });
+      g.circle(0, 0, 4.6).fill({ color: 0xffffff, alpha: 0.34 });
+      g.circle(0, 0, 2.5).fill({ color: 0xffffff, alpha: 0.58 });
+    });
+    let s = this.smokePool.pop();
+    if (!s) {
+      s = new Sprite(entry.tex);
+      s.anchor.set(0.5);
+      this.objects.addChild(s);
+    } else {
+      s.visible = true;
+    }
+    s.tint = tint;
+    s.alpha = 0.72;
+    s.scale.set(baseScale);
+    s.position.set(x, y);
+    s.zIndex = zIndex;
+    this.particles.push({
+      s,
+      life: maxLife,
+      maxLife,
+      vx: 0.004 + (Math.random() - 0.35) * 0.0025,
+      vy: -0.012 - Math.random() * 0.004,
+      baseScale,
+    });
   }
 
   /** Frees textures of other seasons once nothing uses them. */
@@ -1256,19 +1474,20 @@ export class ValleyRenderer {
     }
   }
 
-  /** Day/night: tints the world (not the window glows) and fades lit windows in. */
+  /** Day/night & smooth dawn/dusk atmosphere: tints the world and fades lit windows lazily. */
   private updateLight(view: RendererView, hour: number, dt: number): void {
     const target = view.dayNight ? nightFactor(hour) : 0;
     const rate = view.reducedMotion ? 1 : Math.min(1, dt / 420);
     this.night += (target - this.night) * rate;
     if (Math.abs(this.night - target) < 0.004) this.night = target;
-    const key = Math.round(this.night * 40) + (this.dropKind === 'overcast' || this.dropKind === 'rain' ? 100 : 0) + hour * 1000;
+    const atmos = atmosphereFor(hour, this.dropKind, this.night);
+    this.cloudAlpha = atmos.cloudAlpha;
+    const key = Math.round(this.night * 40) + (this.dropKind === 'overcast' || this.dropKind === 'rain' ? 100 : 0) + Math.round(hour * 4) * 1000;
     if (key === this.tintKey) return;
     this.tintKey = key;
-    let tint = mix(0xffffff, 0x283959, this.night * 0.92);
-    const goldenHour = hour === 5 || hour === 6 || hour === 18 || hour === 19;
-    if (goldenHour && this.dropKind !== 'rain') tint = mix(tint, 0xffcfa3, 0.22);
-    if (this.dropKind === 'overcast' || this.dropKind === 'rain') tint = mix(tint, 0xb8c0c8, 0.25);
+    let tint = mix(0xffffff, 0x263858, this.night * 0.92);
+    if (atmos.warmth > 0.005) tint = mix(tint, atmos.warmColor, atmos.warmth);
+    if (this.dropKind === 'overcast' || this.dropKind === 'rain') tint = mix(tint, 0xb8c2cc, 0.24);
     this.ground.tint = tint;
     this.waterFx.tint = tint;
     this.workScenes.setTint(tint);
@@ -1285,34 +1504,107 @@ export class ValleyRenderer {
     for (const bv of this.buildingViews.values()) {
       bv.body.tint = tint;
       for (const rotor of bv.rotors) rotor.tint = tint;
+      if (this.night > 0.02 && bv.glowPending && !bv.glowBuilt) this.ensureGlowBuilt(bv);
       bv.glow.tint = 0xffffff;
-      bv.glow.alpha = Math.min(0.65, this.night * 0.65) * windowLight(bv.kind, hour, bv.seed);
+      bv.glow.alpha = Math.min(0.7, this.night * 0.72) * windowLight(bv.kind, hour, bv.seed);
       // Do not light unbuilt or road-disconnected buildings.
-      bv.glow.visible = this.night > 0.02 && bv.info.lights.length > 0 && bv.glow.alpha > 0.01;
+      bv.glow.visible = this.night > 0.02 && bv.glowBuilt && bv.info.lights.length > 0 && bv.glow.alpha > 0.01;
     }
   }
 
-  /** Rain and snow in screen space; deterministic per day, purely visual. */
+  /** Soft daytime cloud shadows drifting slowly across the valley (quality-aware, purely visual). */
+  private updateClouds(view: RendererView, p: Province, dt: number, motion: boolean): void {
+    const enabled = motion && view.detail >= 1 && this.cloudAlpha > 0.005;
+    this.cloudsLayer.visible = enabled;
+    if (!enabled) return;
+    const want = view.detail >= 2 ? 5 : 3;
+    const spanX = p.width * TW * 0.7;
+    const spanY = p.height * TH;
+    if (this.cloudShadows.length < want) {
+      const entry = this.sharedTexture('fx|cloud', (g) => {
+        g.ellipse(0, 0, 120, 52).fill({ color: 0x162432, alpha: 0.25 });
+        g.ellipse(-44, 6, 78, 36).fill({ color: 0x162432, alpha: 0.24 });
+        g.ellipse(48, -6, 72, 34).fill({ color: 0x162432, alpha: 0.22 });
+        g.ellipse(6, 4, 64, 28).fill({ color: 0x162432, alpha: 0.22 });
+      }, 1);
+      while (this.cloudShadows.length < want) {
+        const i = this.cloudShadows.length;
+        const s = new Sprite(entry.tex);
+        s.anchor.set(0.5);
+        s.scale.set(1.2 + (i % 3) * 0.42);
+        const x = -spanX + ((i + 0.5) / want) * spanX * 2;
+        const y = (0.15 + ((i * 37) % 70) / 100) * spanY;
+        s.position.set(x, y);
+        this.cloudsLayer.addChild(s);
+        this.cloudShadows.push({ s, x, y, speed: 0.014 + (i % 3) * 0.005, baseAlpha: 0.8 + (i % 2) * 0.25 });
+      }
+    }
+    this.cloudsLayer.alpha = this.cloudAlpha;
+    const move = dt * Math.max(0.5, SPEED_FACTOR[view.game.speed] ?? 0.5);
+    for (const c of this.cloudShadows) {
+      c.x += c.speed * move;
+      c.y += c.speed * 0.28 * move;
+      if (c.x > spanX + 260) {
+        c.x = -spanX - 240;
+        c.y = ((c.y + spanY * 0.37) % spanY);
+      }
+      c.s.position.set(c.x, c.y);
+      c.s.alpha = c.baseAlpha;
+    }
+  }
+
+  /** Rain and snow in screen space using a pooled Sprite batch (1 shared texture = 1 draw call). */
   private updateWeather(view: RendererView, day: number, season: Season, dt: number, motion: boolean): void {
     const kind: Weather = view.weather ? weatherFor(view.game.seed, day, season) : 'clear';
     const { width, height } = this.app.screen;
-    const want = !motion || (kind !== 'rain' && kind !== 'snow') ? 0 : Math.round((width * height) / (kind === 'rain' ? 7000 : 9000) * (this.opts.cacheBodies ? 0.5 : 1));
+    const want = !motion || (kind !== 'rain' && kind !== 'snow')
+      ? 0
+      : Math.min(180, Math.round((width * height) / (kind === 'rain' ? 7500 : 9500) * (this.opts.cacheBodies ? 0.6 : 1)));
     if (kind !== this.dropKind) {
-      for (const d of this.drops) d.g.destroy();
-      this.drops = [];
+      while (this.drops.length) {
+        const d = this.drops.pop()!;
+        d.s.visible = false;
+        this.dropPool.push(d.s);
+      }
       this.dropKind = kind;
       this.tintKey = -1;
     }
-    while (this.drops.length < want) {
-      const g = new Graphics();
-      if (kind === 'rain') g.moveTo(0, 0).lineTo(-2, 9).stroke({ color: 0xcfe3f2, width: 1.1, alpha: 0.55 });
-      else g.circle(0, 0, 1.6 + Math.random()).fill({ color: 0xffffff, alpha: 0.9 });
-      const d = { g, x: Math.random() * width, y: Math.random() * height, v: kind === 'rain' ? 0.55 + Math.random() * 0.25 : 0.035 + Math.random() * 0.03, d: Math.random() * 6 };
-      g.position.set(d.x, d.y);
-      this.fx.addChild(g);
-      this.drops.push(d);
+    if (want > 0) {
+      const tex = kind === 'rain'
+        ? this.sharedTexture('fx|rain', (g) => {
+          g.moveTo(0, 0).lineTo(-2.2, 10).stroke({ color: 0xd7ebfa, width: 1.15, alpha: 0.58 });
+        }).tex
+        : this.sharedTexture('fx|snow', (g) => {
+          g.circle(0, 0, 2.6).fill({ color: 0xffffff, alpha: 0.3 });
+          g.circle(0, 0, 1.5).fill({ color: 0xffffff, alpha: 0.92 });
+        }).tex;
+      while (this.drops.length < want) {
+        let s = this.dropPool.pop();
+        if (!s) {
+          s = new Sprite(tex);
+          this.fx.addChild(s);
+        } else {
+          s.texture = tex;
+          s.visible = true;
+        }
+        s.scale.set(kind === 'rain' ? 0.9 + Math.random() * 0.35 : 0.7 + Math.random() * 0.65);
+        const d = {
+          s,
+          x: Math.random() * width,
+          y: Math.random() * height,
+          v: kind === 'rain' ? 0.55 + Math.random() * 0.25 : 0.035 + Math.random() * 0.03,
+          d: Math.random() * 6,
+        };
+        s.position.set(d.x, d.y);
+        this.drops.push(d);
+      }
     }
-    while (this.drops.length > want) this.drops.pop()!.g.destroy();
+    while (this.drops.length > want) {
+      const d = this.drops.pop()!;
+      d.s.visible = false;
+      this.dropPool.push(d.s);
+    }
+    if (!this.drops.length) return;
     const speed = Math.max(0.6, SPEED_FACTOR[view.game.speed] ?? 1);
     for (const d of this.drops) {
       d.y += d.v * dt * speed;
@@ -1322,7 +1614,7 @@ export class ValleyRenderer {
         d.x = Math.random() * width;
       }
       if (d.x < -10) d.x = width + 5;
-      d.g.position.set(d.x, d.y);
+      d.s.position.set(d.x, d.y);
     }
   }
 
@@ -1343,31 +1635,38 @@ export class ValleyRenderer {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const part = this.particles[i]!;
       part.life -= dt / 2600;
-      part.g.y -= dt * 0.012;
-      part.g.x += dt * 0.004;
-      part.g.alpha = Math.max(0, part.life) * 0.7;
-      part.g.scale.set(1 + (1 - part.life) * 1.6);
+      part.s.y += dt * part.vy;
+      part.s.x += dt * part.vx;
+      const ratio = Math.max(0, part.life / part.maxLife);
+      part.s.alpha = ratio * 0.68;
+      part.s.scale.set(part.baseScale * (1 + (1 - ratio) * 1.9));
       if (part.life <= 0) {
-        part.g.destroy();
+        part.s.visible = false;
+        this.smokePool.push(part.s);
         this.particles.splice(i, 1);
       }
     }
   }
 
-  /** Seagull / bird flocks circling over the coast and valley center. */
+  /** Seagull / bird flocks circling over the coast and valley center using cached wing-flap frames. */
   private updateBirds(p: Province, dt: number, motion: boolean): void {
-    const desired = 7;
+    const desired = 11;
+    const frames = 8;
+    const birdFrame = (idx: number): { tex: Texture; x: number; y: number } =>
+      this.sharedTexture(`bird|${idx}`, (g) => drawBird(g, (idx / frames) * Math.PI * 2), 2);
     while (this.birds.length < desired) {
       const i = this.birds.length;
       const c = new Container();
-      const g = new Graphics();
-      drawBird(g, i);
-      c.addChild(g);
+      const first = birdFrame(0);
+      const s = new Sprite(first.tex);
+      s.position.set(first.x, first.y);
+      c.addChild(s);
       c.cullable = true;
       this.objects.addChild(c);
       this.birds.push({
         c,
-        g,
+        s,
+        frame: 0,
         cx: p.width * (0.28 + ((i * 19) % 44) / 100),
         cy: p.height * (0.24 + ((i * 29) % 48) / 100),
         rx: 4.2 + (i % 4) * 1.5,
@@ -1382,7 +1681,15 @@ export class ValleyRenderer {
       b.angle += sec * b.speed;
       const fx = b.cx + Math.cos(b.angle) * b.rx;
       const fy = b.cy + Math.sin(b.angle) * b.ry;
-      if (motion) drawBird(b.g, this.time / 110 + b.phase);
+      if (motion) {
+        const nextFrame = Math.floor(((this.time / 110 + b.phase) % (Math.PI * 2)) / (Math.PI * 2) * frames + frames) % frames;
+        if (nextFrame !== b.frame) {
+          b.frame = nextFrame;
+          const entry = birdFrame(nextFrame);
+          b.s.texture = entry.tex;
+          b.s.position.set(entry.x, entry.y);
+        }
+      }
       b.c.position.set(isoX(fx, fy), isoY(fx, fy) - 52 + Math.sin(this.time / 650 + b.phase) * 3.5);
       b.c.zIndex = fx + fy + 80;
     }
@@ -1564,7 +1871,7 @@ export class ValleyRenderer {
 
   /** Visual-only villagers and carts wandering the road network. The economy never reads them. */
   private updateWalkers(view: RendererView, p: Province, dt: number, motion: boolean): void {
-    const wantVillagers = Math.round(Math.min(18, Math.max(0, Math.floor(totalPopulation(p) / 2) - this.workScenes.count)) * walkerShare(clockHour(view.game.tick)));
+    const wantVillagers = Math.round(Math.min(26, Math.max(0, Math.floor(totalPopulation(p) / 1.8) - this.workScenes.count)) * walkerShare(clockHour(view.game.tick)));
     const wantCarts = 0; // farm pickups drive with the street traffic (updateTraffic)
     const count = (cart: boolean): number => this.walkers.filter((w) => w.cart === cart).length;
     for (const cart of [false, true]) {
@@ -1725,15 +2032,17 @@ export class ValleyRenderer {
         if (fan.flare) {
           drawSupporterFlare(fan.flare, motion ? this.time : 0, fan.phase, match.jersey, match.stripe);
         }
-        // Emit dense world-space flare smoke particles rising above the cortege
+        // Emit dense world-space flare smoke particles rising above the cortege (pooled sprites)
         if (motion && step > 0 && this.particles.length < 95 && Math.random() < 0.22) {
-          const pg = new Graphics();
           const smokeCol = idx % 3 === 0 ? match.jersey : idx % 3 === 1 ? match.stripe : 0xe2e8f0;
-          pg.circle(0, 0, 3.8 + Math.random() * 3.5).fill({ color: smokeCol, alpha: 0.55 });
-          pg.position.set(sx + 4 + (Math.random() - 0.5) * 6, sy - 22 - Math.random() * 6);
-          pg.zIndex = fx + fy + 25;
-          this.objects.addChild(pg);
-          this.particles.push({ g: pg, life: 0.85 + Math.random() * 0.45 });
+          this.spawnSmoke(
+            sx + 4 + (Math.random() - 0.5) * 6,
+            sy - 22 - Math.random() * 6,
+            fx + fy + 25,
+            smokeCol,
+            0.9 + Math.random() * 0.55,
+            0.85 + Math.random() * 0.45,
+          );
         }
       });
     }
@@ -1795,7 +2104,7 @@ export class ValleyRenderer {
     const linked = this.cachedLinkedRoads;
     const lanes = this.cachedLaneRoads;
     // rush hours fill the streets, nights empty them (see dayRhythm.ts)
-    const desired = Math.round(Math.min(14, Math.floor(linked.length / 3)) * trafficShare(clockHour(view.game.tick)));
+    const desired = Math.round(Math.min(18, Math.floor(linked.length / 2.6)) * trafficShare(clockHour(view.game.tick)));
     const desiredCarts = lanes.length ? Math.min(3, p.buildings.filter((b) => specOf(b).produces && isOperating(b)).length) : 0;
     const remove = (car: TrafficCar): void => {
       // fade out where it stands rather than vanish in a blink
@@ -1842,6 +2151,11 @@ export class ValleyRenderer {
     const held = heldByFollowing(all);
     for (const a of agents) if (journeys.some((j) => blocksFollowing(a, j))) held.add(a.id);
     const running = motion && view.game.speed !== 0;
+    if (!running && this.fadingCars.length === 0 && this.trafficCars.every((c) => c.c.alpha >= 1)) {
+      this.trafficMoving = 0;
+      this.trafficStep = 0;
+      return;
+    }
     const startT = new Map(this.trafficCars.map((c) => [c.id, c.t]));
     let step = 0;
     for (const car of [...this.trafficCars]) {
@@ -1920,7 +2234,7 @@ export class ValleyRenderer {
   private makeVehicle(view: RendererView, p: Province, rural: boolean, roads: number, start: [number, number], to: [number, number]): TrafficCar {
     const holder = new Container();
     const body = new Graphics();
-    const paints = [0xe4e7ec, 0xbe4741, 0x345a89, 0x364b54, 0xe4b755, 0x7d9a75];
+    const paints = [0xe8ecf0, 0x262e38, 0x8d98a4, 0x234873, 0xa83232, 0x2e5c47, 0xd49c3a, 0x566270];
     const n = this.trafficCars.length;
     const paint = paints[n % paints.length]!;
     const electric = !rural && n % 3 === 0;
@@ -2034,8 +2348,6 @@ export class ValleyRenderer {
   }
 
   private drawOverlays(view: RendererView, p: Province, pal: SeasonPalette): void {
-    const g = this.under;
-    g.clear();
     const { tool } = view;
     let hover = this.hover;
     if (tool.kind === 'build' && view.placement) {
@@ -2043,9 +2355,16 @@ export class ValleyRenderer {
       const footprint = BUILDINGS[tool.buildingId].footprint;
       hover = rotRect(view.placement.x, view.placement.y, ...footprint, width, height, this.rot);
     }
+    const selected = view.selectedBuildingId ? buildingById(p, view.selectedBuildingId) : undefined;
+    const pulseBucket = selected && !view.reducedMotion ? Math.floor(this.time / 40) : 0;
+    const overlayKey = `${selected?.id ?? ''}|${pulseBucket}|${tool.kind}|${hover?.x ?? ''},${hover?.y ?? ''}|${view.roadPlan?.tiles.length ?? 0}|${view.roadPlan?.paveTiles.length ?? 0}|${view.roadPlan?.error?.key ?? ''}|${tool.kind === 'build' ? `${tool.buildingId}:${tool.style ?? ''}` : ''}|${p.tiles.length}|${view.game.militia ?? 0}`;
+    if (overlayKey === this.overlayKey) return;
+    this.overlayKey = overlayKey;
+
+    const g = this.under;
+    g.clear();
     let ghostSig = '';
 
-    const selected = view.selectedBuildingId ? buildingById(p, view.selectedBuildingId) : undefined;
     if (selected) {
       const [w, h] = footprintOf(selected);
       this.drawRange(g, p, selected.definitionId, selected.x, selected.y);

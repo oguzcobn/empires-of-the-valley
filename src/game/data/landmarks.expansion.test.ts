@@ -4,6 +4,7 @@ import { CITIES } from './cities';
 import { LANDMARK_IDS, LANDMARKS } from './landmarks';
 import { MONUMENT_MODELS } from './monumentModels';
 import { createMonument } from '../rendering/three/monumentGeometry';
+import { sortMonumentParts } from '../rendering/arch/landmarks';
 import { Box3 } from 'three';
 
 const addedLandmarks = {
@@ -56,4 +57,17 @@ describe('forty city landmarks', () => {
     expect(CITIES.edinburgh.landmark).toBe('scott_monument');
     for (const city of Object.values(CITIES)) expect(city.districts).toHaveLength(24);
   });
+
+  it('orders water, gravel, and wide ground bases before elevated parts in 2D isometric projection', () => {
+    for (const id of ['kinkakuji', 'ginkakuji', 'ryoanji_garden', 'fushimi_inari', 'byodoin_phoenix', 'nijo_castle', 'national_monument_calton', 'vazelon_manastiri'] as const) {
+      const sorted = sortMonumentParts(MONUMENT_MODELS[id]!);
+      expect(sorted[0]![5], `${id} first part should rest at base 0`).toBe(0);
+      expect(sorted[0]![6], `${id} first part should be ground slab`).toBeLessThanOrEqual(0.36);
+    }
+    const balmoral = sortMonumentParts(MONUMENT_MODELS.balmoral_clock!);
+    const hallHip = balmoral.findIndex(p => p[0] === 'hip' && p[1] === 0);
+    const clockFace = balmoral.findIndex(p => p[0] === 'clock');
+    expect(clockFace).toBeGreaterThan(hallHip);
+  });
 });
+
