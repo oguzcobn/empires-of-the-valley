@@ -4,6 +4,7 @@ import type { Texture, Ticker } from 'pixi.js';
 import { mix } from './arch/kit';
 import { atmosphereFor, nightFactor, weatherFor } from './weather';
 import type { Weather } from './weather';
+import { DynamicWeatherFx } from './weatherFx';
 
 extensions.add(CullerPlugin);
 import { calendar, clockHour } from '../core/time';
@@ -20,7 +21,10 @@ import { requiredTicks } from '../systems/tick';
 import { TH, TW, isoX, isoY, P, worldToTile } from './iso';
 import { COLORS, SEASON_PALETTE } from './palette';
 import type { SeasonPalette } from './palette';
-import { drawBird, drawBoat, drawCart, drawFlag, drawGroundTile, drawRocks, drawStump, drawTree } from './sprites';
+import { drawBird, drawBoat, drawCart, drawFlag, drawForestUndergrowth, drawGroundTile, drawRocks, drawStump, drawTree } from './sprites';
+import { boatBuoyancy, sampleWaveHeight, treeBendAt } from './naturePhysics';
+import { analyzeMountainRanges, drawMountainMassif, drawMountainSaddle } from './mountainRange';
+import { createSeamlessTerrainPatterns, type SeamlessTerrainPatterns } from './terrainBlend';
 import { buildingArtSeed, drawStyledBuilding, drawStyledConstruction } from './arch/buildings';
 import type { SpriteInfo } from './arch/buildings';
 import { CULTURES } from '../data/architecture';
@@ -41,7 +45,9 @@ import { Fireworks } from './fireworks';
 import { WaterLife } from './waterLife';
 import { CitySurpriseScenes } from './citySurpriseScenes';
 import type { PedLook } from './pedestrians';
-import { pedestrianSidewalkOffset, smoothVehicleTurnOffset } from './trafficMath';
+import { smoothPedestrianSidewalkOffset, smoothVehicleTurnOffset } from './trafficMath';
+import type { SidewalkRoadKind } from './trafficMath';
+import { CameraController } from './cameraController';
 import { blocksFollowing, bodiesOverlap, heldByFollowing, junctionClear } from './trafficRules';
 import { buildingDepths } from './depthSort';
 import { markPerson, pickPerson, setActivity } from './people';
@@ -55,6 +61,12 @@ import type { GridPoint } from './armyPath';
 import { CityScenes } from './cityScenes';
 import { WorkerScenes } from './workerScenes';
 import { FrontierScenes } from './frontierScenes';
+import {
+  CinematicFx,
+  cinematicBudgetFor,
+  resolveEffectiveHour,
+  type LightingPreset,
+} from './cinematicFx';
 
 export type Tool =
   | { kind: 'select' }
@@ -82,6 +94,10 @@ export interface RendererView {
   /** True when the quality setting is Auto (the FPS watchdog may lower it). */
   autoQuality: boolean;
   placement?: { x: number; y: number } | null;
+  /** Optional Photo Mode lighting preview override (never mutates simulation clock). */
+  lightingOverride?: LightingPreset;
+  /** Enables a gentle scenic elliptical camera glide during Photo Showcase mode. */
+  cinematicGlide?: boolean;
 }
 
 export interface RendererOptions {
@@ -149,10 +165,27 @@ interface BuildingView {
   /** Lazy night-glow layer: built on demand when night falls so daytime avoids 2x building draws. */
   glowBuilt: boolean;
   glowPending?: { b: BuildingInstance; pal: SeasonPalette; detail: ArtDetail; swapped: boolean; landmarkSite: boolean };
+  /** Previous simulation state & level for triggering upgrade/completion VFX and pop-in bounce. */
+  state: BuildingInstance['state'];
+  level: number;
+  /** Spring pop-in progress (0 -> 1); 1 when settled. */
+  pop: number;
+  /** Swapped horizontal mirror sign (+1 or -1). */
+  mirrorSign: 1 | -1;
+  /** World-space center and footprint span for VFX bursts. */
+  cx: number;
+  cy: number;
+  span: number;
+}
+interface TreeSwayHandle {
+  holder: Container;
+  stiffness: number;
+  phase: number;
 }
 interface PropView {
   c: Container;
   sway: Container | null;
+  trees: TreeSwayHandle[];
   sig: string;
   phase: number;
 }
@@ -247,8 +280,6 @@ interface CloudShadow {
   baseAlpha: number;
 }
 
-const MIN_ZOOM = 0.24;
-const MAX_ZOOM = 2.6;
 const SPEED_FACTOR: Record<number, number> = { 0: 0, 1: 1, 2: 1.6, 4: 2.4 };
 
 /**
@@ -289,8 +320,9 @@ function walkerActivity(hour: number, child: boolean): string {
 export class ValleyRenderer {
   private app = new Application();
   private world = new Container();
-  private ground = new Graphics();
+  private waterGround = new Graphics();
   private waterFx = new Graphics();
+  private ground = new Graphics();
   private under = new Graphics();
   private transportGround = new Graphics();
   private objects = new Container();
@@ -308,9 +340,28 @@ export class ValleyRenderer {
   private fireworks = new Fireworks(this.objects);
   private waterLife = new WaterLife(this.objects);
   private ghost = new Graphics();
+  private worldWeatherGround = new Container();
+  private worldWeatherAir = new Container();
+  private worldShadows = new Container();
+  private worldNightGlow = new Container();
+  private worldActionFx = new Container();
+  private screenAtmosphere = new Container();
   private fx = new Container();
-  private drops: { s: Sprite; x: number; y: number; v: number; d: number }[] = [];
-  private dropPool: Sprite[] = [];
+  private weatherFx = new DynamicWeatherFx(
+    this.worldWeatherGround,
+    this.worldWeatherAir,
+    this.fx,
+    (key, draw, res) => this.sharedTexture(key, draw, res),
+  );
+  private cinematicFx = new CinematicFx(
+    this.worldShadows,
+    this.worldNightGlow,
+    this.worldActionFx,
+    this.screenAtmosphere,
+    (key, draw, res) => this.sharedTexture(key, draw, res),
+  );
+  private hasSyncedBuildings = false;
+  private glidePhase = 0;
   private smokePool: Sprite[] = [];
   private cloudShadows: CloudShadow[] = [];
   private dropKind: Weather = 'clear';
@@ -321,13 +372,17 @@ export class ValleyRenderer {
   private fpsSamples: number[] = [];
   private lowFpsAt = -1e9;
   private size = 32;
-  private cameraViewport = { width: 0, height: 0 };
+  private camera = new CameraController();
   private prov: Province | null = null;
-  private opts: RendererOptions = { resolution: 2, antialias: true, cacheBodies: false };
+  private opts: RendererOptions = { resolution: 2.5, antialias: true, cacheBodies: false };
+  private hdSpriteRes = 2.5;
   private rot: Rotation = 0;
   private rotatedFor: { view: RendererView; out: RendererView } | null = null;
   private buildingViews = new Map<string, BuildingView>();
   private propViews = new Map<number, PropView>();
+  private mountainNodes: Container[] = [];
+  private mountainSummits: { x: number; y: number; height: number }[] = [];
+  private terrainPatterns: SeamlessTerrainPatterns | null = null;
   private walkers: Walker[] = [];
   private matchFans: Walker[] = [];
   private activeFanMatch = '';
@@ -346,6 +401,8 @@ export class ValleyRenderer {
   private lastSeason: Season | null = null;
   private lastBuildingsRef: BuildingInstance[] | null = null;
   private waterTiles: [number, number][] = [];
+  private forestTiles: [number, number][] = [];
+  private mountainTiles: [number, number][] = [];
   private waterCells: WaterCell[] = [];
   private roadTiles: [number, number][] = [];
   private hover: { x: number; y: number } | null = null;
@@ -357,8 +414,17 @@ export class ValleyRenderer {
   private ghostSig = '';
   private overlayKey = '';
   private pointers = new Map<number, { x: number; y: number }>();
-  private drag: { lastX: number; lastY: number; moved: boolean; button: number; paint: boolean } | null = null;
-  private pinch: { dist: number } | null = null;
+  private drag: {
+    lastX: number;
+    lastY: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+    button: number;
+    paint: boolean;
+  } | null = null;
+  private pinch: { dist: number; midX: number; midY: number } | null = null;
+  private hadMultiTouch = false;
   private lastPaint = '';
   private destroyed = false;
   private ready = false;
@@ -372,7 +438,8 @@ export class ValleyRenderer {
     if (!v || this.rot === 0) return v;
     const hit = this.rotatedFor;
     if (hit && hit.view.game === v.game && hit.view.roadPlan === v.roadPlan && hit.view.tool === v.tool &&
-      hit.view.selectedBuildingId === v.selectedBuildingId && hit.view.detail === v.detail && hit.view.reducedMotion === v.reducedMotion)
+      hit.view.selectedBuildingId === v.selectedBuildingId && hit.view.detail === v.detail && hit.view.reducedMotion === v.reducedMotion &&
+      hit.view.lightingOverride === v.lightingOverride && hit.view.cinematicGlide === v.cinematicGlide)
       return hit.out.placement === v.placement ? hit.out : { ...hit.out, placement: v.placement };
     const home = homeProvince(v.game);
     const t = <Q extends { x: number; y: number }>(q: Q): Q => {
@@ -422,12 +489,16 @@ export class ValleyRenderer {
     const r = new ValleyRenderer(cb);
     r.opts = { ...r.opts, ...opts };
     r.rot = r.opts.rotation ?? 0;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const nativeRes = Math.min(3, Math.max(1, Math.min(Math.max(dpr, 1.5), r.opts.resolution)));
+    r.hdSpriteRes = Math.min(3, Math.max(2, Math.round(nativeRes * 1.15)));
     await r.app.init({
       resizeTo: host,
       antialias: r.opts.antialias,
       backgroundAlpha: 0,
-      resolution: Math.min(window.devicePixelRatio || 1, r.opts.resolution),
+      resolution: nativeRes,
       autoDensity: true,
+      roundPixels: false,
       preference: 'webgl',
     });
     if (r.destroyed) {
@@ -442,17 +513,42 @@ export class ValleyRenderer {
     host.appendChild(canvas);
     r.objects.sortableChildren = true;
     r.cloudsLayer.eventMode = 'none';
+    r.worldWeatherGround.eventMode = 'none';
+    r.worldWeatherAir.eventMode = 'none';
+    r.worldShadows.eventMode = 'none';
+    r.worldNightGlow.eventMode = 'none';
+    r.worldActionFx.eventMode = 'none';
+    r.screenAtmosphere.eventMode = 'none';
     r.fx.eventMode = 'none';
-    r.world.addChild(r.ground, r.waterFx, r.transportGround, r.under, r.objects, r.cloudsLayer, r.airLayer, r.ghost);
+    r.fx.addChildAt(r.screenAtmosphere, 0);
+    r.world.addChild(
+      r.waterGround,
+      r.waterFx,
+      r.ground,
+      r.transportGround,
+      r.under,
+      r.worldWeatherGround,
+      r.worldShadows,
+      r.worldNightGlow,
+      r.objects,
+      r.worldActionFx,
+      r.worldWeatherAir,
+      r.cloudsLayer,
+      r.airLayer,
+      r.ghost,
+    );
     r.app.stage.addChild(r.world, r.fx);
     r.bindInput(canvas);
     const first = r.view();
     if (first) r.size = homeProvince(first.game).width;
-    r.resetCamera();
+    r.camera.setMapSize(r.size);
+    r.camera.setViewport(r.app.screen.width, r.app.screen.height);
+    r.resetCamera(true);
     const cam = r.opts.camera;
     if (cam) {
-      r.world.scale.set(Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, cam.zoom)));
-      r.centerOnTile(cam.x, cam.y);
+      const [vx, vy] = r.toView(cam.x, cam.y);
+      r.camera.setImmediate(isoX(vx, vy), isoY(vx, vy), cam.zoom);
+      r.syncWorldFromCamera();
     }
     r.app.ticker.add(r.frame);
     return r;
@@ -477,6 +573,11 @@ export class ValleyRenderer {
       }
       this.buildingViews.clear();
       this.propViews.clear();
+      for (const m of this.mountainNodes) m.destroy({ children: true });
+      this.mountainNodes.length = 0;
+      this.mountainSummits.length = 0;
+      this.terrainPatterns?.destroy();
+      this.terrainPatterns = null;
       this.walkers.length = 0;
       this.matchFans.length = 0;
       this.trafficCars.length = 0;
@@ -484,8 +585,8 @@ export class ValleyRenderer {
       this.militiaSprites.length = 0;
       this.particles.length = 0;
       this.smokePool.length = 0;
-      this.drops.length = 0;
-      this.dropPool.length = 0;
+      this.weatherFx.destroy();
+      this.cinematicFx.destroy();
       this.cloudShadows.length = 0;
       this.boats.length = 0;
       this.birds.length = 0;
@@ -496,6 +597,23 @@ export class ValleyRenderer {
       // Never pass `true` as the first argument: it releases Pixi's global resources and breaks the
       // other live renderers (workshop preview, offscreen thumbnails).
       this.app.destroy({ removeView: true }, { children: true, texture: true });
+    }
+  }
+
+  async captureSnapshot(): Promise<string | null> {
+    if (!this.ready || this.destroyed) return null;
+    try {
+      const extractor = this.app.renderer.extract;
+      if (extractor && typeof extractor.base64 === 'function') {
+        return await extractor.base64({ target: this.app.stage, format: 'png' });
+      }
+    } catch {
+      /* fallback to direct canvas readback */
+    }
+    try {
+      return this.app.canvas.toDataURL('image/png');
+    } catch {
+      return null;
     }
   }
 
@@ -510,44 +628,38 @@ export class ValleyRenderer {
       buildings: this.buildingViews.size,
       props: this.propViews.size,
       walkers: this.walkers.length + this.workScenes.count + this.birds.length,
-      particles: this.particles.length,
+      particles: this.particles.length + this.weatherFx.particleCount + this.cinematicFx.activeParticleCount,
       traffic: this.trafficCars.length,
       trafficMoving: this.trafficMoving,
       trafficOverlaps: this.trafficOverlaps,
       trafficStep: Math.round(this.trafficStep * 1000) / 1000,
       waterLife: this.waterLife.count,
       cachedBodies,
-      poolFree: this.smokePool.length + this.dropPool.length,
+      poolFree: this.smokePool.length,
     };
   }
 
   // ------------------------------------------------------------------ camera
 
-  resetCamera(): void {
-    const { width, height } = this.app.screen;
-    // Fit the complete isometric diamond, including mountains, into the
-    // available iframe/viewport. Keep room for the top HUD and bottom tools.
-    const usableWidth = Math.max(160, width - 48);
-    const usableHeight = Math.max(160, height - 146);
-    const boundsWidth = this.size * TW;
-    const boundsHeight = this.size * TH + MAX_HEIGHT * HEIGHT_PX;
-    const scale = Math.max(MIN_ZOOM, Math.min(1.2, usableWidth / boundsWidth, usableHeight / boundsHeight));
-    this.world.scale.set(scale);
-    this.cameraViewport = { width, height };
-    this.centerView(this.size / 2, this.size / 2 + 0.5);
+  private syncWorldFromCamera(): void {
+    this.world.scale.set(this.camera.zoom);
+    this.world.position.set(this.camera.x, this.camera.y);
   }
 
-  centerOnTile(tx: number, ty: number): void {
+  resetCamera(immediate = false): void {
+    const { width, height } = this.app.screen;
+    this.camera.setMapSize(this.size);
+    this.camera.setViewport(width, height);
+    const snap = immediate || !!this.view()?.reducedMotion;
+    this.camera.reset(snap);
+    if (snap) this.syncWorldFromCamera();
+  }
+
+  centerOnTile(tx: number, ty: number, immediate = false): void {
     const [x, y] = this.toView(tx, ty);
-    this.centerView(x, y);
-  }
-
-  /** Centres the camera on a point of the drawn (rotated) map. */
-  private centerView(x: number, y: number): void {
-    const { width, height } = this.app.screen;
-    const s = this.world.scale.x;
-    this.world.position.set(width / 2 - isoX(x, y) * s, height / 2 - isoY(x, y) * s);
-    this.clampCamera();
+    const snap = immediate || !!this.view()?.reducedMotion;
+    this.camera.focusWorld(isoX(x, y), isoY(x, y), snap);
+    if (snap) this.syncWorldFromCamera();
   }
 
   /** Client (viewport) coordinates of a tile centre — used by automated browser tests. */
@@ -569,31 +681,15 @@ export class ValleyRenderer {
   }
 
   zoomBy(factor: number, sx = this.app.screen.width / 2, sy = this.app.screen.height / 2): void {
-    const old = this.world.scale.x;
-    const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, old * factor));
-    const wx = (sx - this.world.x) / old;
-    const wy = (sy - this.world.y) / old;
-    this.world.scale.set(next);
-    this.world.position.set(sx - wx * next, sy - wy * next);
-    this.clampCamera();
+    const snap = !!this.view()?.reducedMotion;
+    this.camera.zoomToward(factor, sx, sy, snap);
+    if (snap) this.syncWorldFromCamera();
   }
 
   panBy(dx: number, dy: number): void {
-    this.world.x += dx;
-    this.world.y += dy;
-    this.clampCamera();
-  }
-
-  /** Keeps the valley on screen: the view centre may not leave the map's bounding box. */
-  private clampCamera(): void {
-    const { width, height } = this.app.screen;
-    const s = this.world.scale.x;
-    const cx = (width / 2 - this.world.x) / s;
-    const cy = (height / 2 - this.world.y) / s;
-    const half = (this.size * TW) / 2;
-    const ccx = Math.max(-half, Math.min(half, cx));
-    const ccy = Math.max(0, Math.min(this.size * TH, cy));
-    this.world.position.set(width / 2 - ccx * s, height / 2 - ccy * s);
+    const snap = !!this.view()?.reducedMotion;
+    this.camera.nudgePan(dx, dy, snap);
+    if (snap) this.syncWorldFromCamera();
   }
 
   // ------------------------------------------------------------------ input
@@ -681,17 +777,37 @@ export class ValleyRenderer {
       this.cb.onRoadPaint(out.x, out.y);
     };
     on('pointerdown', (e) => {
-      canvas.setPointerCapture(e.pointerId);
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Synthetic or detached pointer events may not support capture.
+      }
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (this.pointers.size >= 2) {
         const [a, b] = [...this.pointers.values()];
-        this.pinch = { dist: Math.hypot(a!.x - b!.x, a!.y - b!.y) };
+        this.hadMultiTouch = true;
+        this.camera.beginGesture();
+        this.pinch = {
+          dist: Math.hypot(a!.x - b!.x, a!.y - b!.y),
+          midX: (a!.x + b!.x) / 2,
+          midY: (a!.y + b!.y) / 2,
+        };
         this.drag = null;
         return;
       }
       const view = this.view();
       const isPaint = (view?.tool.kind === 'road' || view?.tool.kind === 'pave') && e.button === 0 && e.pointerType === 'mouse';
-      this.drag = { lastX: e.clientX, lastY: e.clientY, moved: false, button: e.button, paint: isPaint };
+      this.hadMultiTouch = false;
+      if (!isPaint) this.camera.beginGesture();
+      this.drag = {
+        lastX: e.clientX,
+        lastY: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        moved: false,
+        button: e.button,
+        paint: isPaint,
+      };
       this.lastPaint = '';
       if (isPaint) paint(e);
     });
@@ -702,68 +818,105 @@ export class ValleyRenderer {
       const inside = tx >= 0 && ty >= 0 && tx < this.size && ty < this.size;
       if (e.pointerType === 'mouse' || this.drag?.paint) this.setHover(inside ? { x: tx, y: ty } : null);
       if (!this.pointers.has(e.pointerId)) return;
-      const prev = this.pointers.get(e.pointerId)!;
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (this.pinch && this.pointers.size === 2) {
+      if (this.pinch && this.pointers.size >= 2) {
         const [a, b] = [...this.pointers.values()];
         const dist = Math.hypot(a!.x - b!.x, a!.y - b!.y);
+        const midX = (a!.x + b!.x) / 2;
+        const midY = (a!.y + b!.y) / 2;
         const rect = canvas.getBoundingClientRect();
-        this.zoomBy(
-          dist / Math.max(1, this.pinch.dist),
-          (a!.x + b!.x - e.clientX + prev.x) / 2 - rect.left,
-          (a!.y + b!.y - e.clientY + prev.y) / 2 - rect.top,
+        const scaleFactor = this.pinch.dist > 4 ? dist / this.pinch.dist : 1;
+        this.camera.applyPinch(
+          scaleFactor,
+          midX - rect.left,
+          midY - rect.top,
+          midX - this.pinch.midX,
+          midY - this.pinch.midY,
         );
-        this.pinch.dist = dist;
-        this.panBy((e.clientX - prev.x) / 2, (e.clientY - prev.y) / 2);
+        this.syncWorldFromCamera();
+        this.pinch = { dist, midX, midY };
         return;
       }
       if (!this.drag) return;
+      const threshold = e.pointerType === 'mouse' ? 5 : 9;
+      if (!this.drag.paint && !this.drag.moved && Math.hypot(e.clientX - this.drag.startX, e.clientY - this.drag.startY) < threshold) return;
       const dx = e.clientX - this.drag.lastX;
       const dy = e.clientY - this.drag.lastY;
-      const threshold = e.pointerType === 'mouse' ? 5 : 9;
-      if (!this.drag.paint && !this.drag.moved && Math.hypot(dx, dy) < threshold) return;
       this.drag.moved = true;
       this.drag.lastX = e.clientX;
       this.drag.lastY = e.clientY;
       if (this.drag.paint) paint(e);
-      else this.panBy(dx, dy);
+      else {
+        this.camera.applyDragPan(dx, dy, e.timeStamp);
+        this.syncWorldFromCamera();
+      }
     });
     const up = (e: PointerEvent): void => {
       const drag = this.drag;
       const wasSingle = this.pointers.size === 1 && this.pointers.has(e.pointerId);
       this.pointers.delete(e.pointerId);
-      if (this.pointers.size < 2) this.pinch = null;
-      this.drag = null;
-      if (!drag || !wasSingle || e.type !== 'pointerup') return;
-      if (drag.paint || drag.moved || Math.hypot(e.clientX - drag.lastX, e.clientY - drag.lastY) >= (e.pointerType === 'mouse' ? 5 : 9)) return;
-      if (drag.button === 2) {
-        this.cb.onCancel();
+
+      // Seamless 2->1 finger handoff after pinch: keep panning smoothly without stray clicks or jumps.
+      if (this.pointers.size === 1) {
+        this.pinch = null;
+        const [rem] = [...this.pointers.values()];
+        this.drag = {
+          lastX: rem!.x,
+          lastY: rem!.y,
+          startX: rem!.x,
+          startY: rem!.y,
+          moved: true,
+          button: 0,
+          paint: false,
+        };
+        this.camera.beginGesture();
         return;
       }
-      if (drag.button !== 0) return;
-      const view = this.view();
-      if (!view) return;
-      if (view.tool.kind === 'road' || view.tool.kind === 'pave') {
-        paint(e);
-        return;
-      }
-      if (view.tool.kind === 'select' && this.cb.onPersonClick) {
-        const rect = canvas.getBoundingClientRect();
-        const person = pickPerson(e.clientX - rect.left, e.clientY - rect.top, e.pointerType === 'mouse' ? 5 : 9);
-        if (person) {
-          this.cb.onPersonClick(person);
+
+      if (this.pointers.size === 0) {
+        const wasMulti = this.hadMultiTouch;
+        this.pinch = null;
+        this.hadMultiTouch = false;
+        this.drag = null;
+        const allowInertia =
+          !!drag?.moved &&
+          !drag.paint &&
+          !wasMulti &&
+          e.type === 'pointerup' &&
+          !this.view()?.reducedMotion;
+        this.camera.endGesture(e.timeStamp, allowInertia);
+        if (!drag || !wasSingle || wasMulti || e.type !== 'pointerup') return;
+        const threshold = e.pointerType === 'mouse' ? 5 : 9;
+        if (drag.paint || drag.moved || Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) >= threshold) return;
+        if (drag.button === 2) {
+          this.cb.onCancel();
           return;
         }
+        if (drag.button !== 0) return;
+        const view = this.view();
+        if (!view) return;
+        if (view.tool.kind === 'road' || view.tool.kind === 'pave') {
+          paint(e);
+          return;
+        }
+        if (view.tool.kind === 'select' && this.cb.onPersonClick) {
+          const rect = canvas.getBoundingClientRect();
+          const person = pickPerson(e.clientX - rect.left, e.clientY - rect.top, e.pointerType === 'mouse' ? 5 : 9);
+          if (person) {
+            this.cb.onPersonClick(person);
+            return;
+          }
+        }
+        const { fx, fy } = this.tileFromEvent(e);
+        const p = homeProvince(view.game);
+        const pickTall = view.tool.kind === 'select' || view.tool.kind === 'demolish';
+        const x = Math.floor(fx);
+        const y = Math.floor(fy);
+        const buildingId = pickTall ? this.pickBuilding(p, fx, fy) : (tileAt(p, x, y)?.buildingId ?? null);
+        if (e.pointerType !== 'mouse') this.setHover(tileAt(p, x, y) ? { x, y } : null);
+        const out = this.outTile(x, y);
+        this.cb.onTileClick(out.x, out.y, buildingId, e.pointerType !== 'mouse');
       }
-      const { fx, fy } = this.tileFromEvent(e);
-      const p = homeProvince(view.game);
-      const pickTall = view.tool.kind === 'select' || view.tool.kind === 'demolish';
-      const x = Math.floor(fx);
-      const y = Math.floor(fy);
-      const buildingId = pickTall ? this.pickBuilding(p, fx, fy) : (tileAt(p, x, y)?.buildingId ?? null);
-      if (e.pointerType !== 'mouse') this.setHover(tileAt(p, x, y) ? { x, y } : null);
-      const out = this.outTile(x, y);
-      this.cb.onTileClick(out.x, out.y, buildingId, e.pointerType !== 'mouse');
     };
     on('pointerup', up);
     on('pointercancel', up);
@@ -777,7 +930,7 @@ export class ValleyRenderer {
       (e) => {
         e.preventDefault();
         const rect = canvas.getBoundingClientRect();
-        this.zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - rect.left, e.clientY - rect.top);
+        this.zoomBy(e.deltaY < 0 ? 1.14 : 1 / 1.14, e.clientX - rect.left, e.clientY - rect.top);
       },
       { passive: false },
     );
@@ -792,28 +945,36 @@ export class ValleyRenderer {
     this.time += dt;
     const p = homeProvince(view.game);
     this.prov = p;
-    // Respond to parent-iframe resizing; do not reset the user's zoom on
-    // every simulation tick or React state update.
-    if (this.app.screen.width !== this.cameraViewport.width ||
-        this.app.screen.height !== this.cameraViewport.height) {
-      if (this.cameraViewport.width === 0 || this.cameraViewport.height === 0) {
-        this.resetCamera();
+    // Respond to orientation flips & parent-iframe resizing without losing the player's focus.
+    const camView = this.camera.viewport;
+    if (this.app.screen.width !== camView.width || this.app.screen.height !== camView.height) {
+      if (camView.width === 0 || camView.height === 0) {
+        this.resetCamera(true);
       } else {
-        const dx = (this.app.screen.width - this.cameraViewport.width) / 2;
-        const dy = (this.app.screen.height - this.cameraViewport.height) / 2;
-        this.cameraViewport = { width: this.app.screen.width, height: this.app.screen.height };
-        this.world.x += dx;
-        this.world.y += dy;
-        this.clampCamera();
+        this.camera.setViewport(this.app.screen.width, this.app.screen.height);
+        this.syncWorldFromCamera();
       }
     }
     if (p.width !== this.size) {
       this.size = p.width;
-      this.resetCamera();
+      this.resetCamera(true);
     }
+    this.camera.step(dt, !!view.reducedMotion);
+    // Gentle scenic drift during Photo Showcase Mode (immediately yields to any pointer or camera motion).
+    if (view.cinematicGlide && !view.reducedMotion && !this.camera.isDragging && !this.camera.hasMotion && this.pointers.size === 0) {
+      const dtSec = dt / 1000;
+      this.glidePhase += dtSec * 0.24;
+      const b = this.camera.legalBounds(this.camera.zoom);
+      const vx = Math.cos(this.glidePhase) * 14 * dtSec;
+      const vy = Math.sin(this.glidePhase * 0.7) * 7 * dtSec;
+      this.camera.x = Math.max(b.minX, Math.min(b.maxX, this.camera.x + vx));
+      this.camera.y = Math.max(b.minY, Math.min(b.maxY, this.camera.y + vy));
+    }
+    this.syncWorldFromCamera();
     const cal = calendar(view.game.tick);
     const pal = SEASON_PALETTE[cal.season];
     const motion = !view.reducedMotion;
+    const fxBudget = cinematicBudgetFor(view.detail, this.opts.cacheBodies);
 
     if (p.tiles !== this.lastTiles || cal.season !== this.lastSeason) {
       const seasonChanged = this.lastSeason !== null && cal.season !== this.lastSeason;
@@ -825,6 +986,23 @@ export class ValleyRenderer {
             tile.height !== old.height || tile.road !== old.road || tile.roadType !== old.roadType || tile.paved !== old.paved);
         });
       if (groundChanged) {
+        if (previous && !seasonChanged && previous.length === p.tiles.length && motion) {
+          let roadPuffs = 0;
+          for (let i = 0; i < p.tiles.length && roadPuffs < 6; i++) {
+            const tile = p.tiles[i]!;
+            const old = previous[i]!;
+            if (tile === old) continue;
+            const gainedRoad = !old.road && tile.road;
+            const gainedPave = tile.road && !old.paved && tile.paved;
+            if (gainedRoad || gainedPave) {
+              const tx = i % p.width;
+              const ty = Math.floor(i / p.width);
+              const lift = (tile.height ?? 0) * HEIGHT_PX;
+              this.cinematicFx.emitRoadPuff(isoX(tx + 0.5, ty + 0.5), isoY(tx + 0.5, ty + 0.5) - lift, !!tile.paved, fxBudget.maxActionParticles);
+              roadPuffs++;
+            }
+          }
+        }
         this.syncGround(p, pal);
         this.signals.sync(p);
       }
@@ -835,11 +1013,30 @@ export class ValleyRenderer {
       this.lastTiles = p.tiles;
       this.lastSeason = cal.season;
     }
-    // Lighting follows the exact clock displayed by the HUD. Keeping a
-    // separate visual hour previously left the city sunny after 19:00.
-    this.updateLight(view, clockHour(view.game.tick), dt);
+    // Lighting follows the exact clock displayed by the HUD, or the Photo Mode preview preset.
+    const effectiveHour = resolveEffectiveHour(clockHour(view.game.tick), view.lightingOverride ?? 'live');
+    this.updateLight(view, effectiveHour, dt);
     this.updateWeather(view, cal.day, cal.season, dt, motion);
     this.updateClouds(view, p, dt, motion);
+    this.cinematicFx.update({
+      province: p,
+      hour: effectiveHour,
+      season: cal.season,
+      weather: this.dropKind,
+      night: this.night,
+      motion,
+      dt,
+      time: this.time,
+      speedFactor: SPEED_FACTOR[view.game.speed] ?? 0,
+      detail: view.detail,
+      lowQuality: this.opts.cacheBodies,
+      screenWidth: this.app.screen.width,
+      screenHeight: this.app.screen.height,
+      worldBounds: this.visibleWorldBounds(100),
+      forestTiles: this.forestTiles,
+      mountainTiles: this.mountainTiles,
+      mountainSummits: this.mountainSummits,
+    });
     this.watchFps(view);
     this.syncBuildings(view, p, pal, cal.season, dt, motion);
     const workerStep = motion ? (dt / 1000) * Math.min(1.35, SPEED_FACTOR[view.game.speed] ?? 0) : 0;
@@ -866,17 +1063,31 @@ export class ValleyRenderer {
 
     if (motion) {
       this.waterTimer += dt;
-      if (this.waterTimer > 48) {
+      if (this.waterTimer > 24) {
         this.waterTimer = 0;
         this.drawWater(pal);
       }
+      const timeSec = this.time / 1000;
       const bounds = this.visibleWorldBounds(80);
       for (const prop of this.propViews.values()) {
-        if (!prop.sway) continue;
+        if (!prop.trees.length) continue;
         const px = prop.c.x;
         const py = prop.c.y;
         if (px < bounds.minX || px > bounds.maxX || py < bounds.minY || py > bounds.maxY) continue;
-        prop.sway.skew.x = Math.sin(this.time / 900 + prop.phase) * 0.035;
+        for (const tree of prop.trees) {
+          const bend = treeBendAt(
+            px + tree.holder.x,
+            py + tree.holder.y,
+            timeSec,
+            this.dropKind,
+            cal.season,
+            tree.stiffness,
+            tree.phase,
+          );
+          tree.holder.skew.x = bend.skewX;
+          tree.holder.rotation = bend.rotation;
+          tree.holder.scale.y = bend.scaleY;
+        }
       }
     }
   };
@@ -894,15 +1105,36 @@ export class ValleyRenderer {
   }
 
   private syncGround(p: Province, pal: SeasonPalette): void {
-    const g = this.ground;
-    g.clear();
+    this.waterGround.clear();
+    this.ground.clear();
     this.waterTiles = [];
+    this.forestTiles = [];
+    this.mountainTiles = [];
     this.waterCells = [];
     this.roadTiles = [];
     this.pavedRoadTiles = [];
+    if (!this.terrainPatterns) this.terrainPatterns = createSeamlessTerrainPatterns();
     const isLand = (nx: number, ny: number): boolean => {
       const a = tileAt(p, nx, ny);
       return !!a && a.terrain !== 'water' && a.terrain !== 'lake';
+    };
+    const isWet = (nx: number, ny: number): boolean => {
+      const a = tileAt(p, nx, ny);
+      return !!a && (a.terrain === 'water' || a.terrain === 'lake');
+    };
+    const isMtn = (nx: number, ny: number): boolean => tileAt(p, nx, ny)?.terrain === 'mountain';
+    const isSand = (nx: number, ny: number): boolean => tileAt(p, nx, ny)?.terrain === 'sand';
+    const isFertileLike = (nx: number, ny: number): boolean => {
+      const a = tileAt(p, nx, ny);
+      return !!a && (a.terrain === 'fertile' || a.terrain === 'terrace');
+    };
+    const isSameH = (nx: number, ny: number, h: number): boolean => {
+      const a = tileAt(p, nx, ny);
+      return !!a && a.height === h;
+    };
+    const isForestAt = (nx: number, ny: number, h: number): boolean => {
+      const a = tileAt(p, nx, ny);
+      return !!a && a.terrain === 'forest' && a.height === h;
     };
     // painter's order along diagonals so raised tiles and their cliffs overlap correctly
     const detail = this.view()?.detail ?? 2;
@@ -929,8 +1161,15 @@ export class ValleyRenderer {
           isLand(x - 2, y) || isLand(x + 2, y) || isLand(x, y - 2) || isLand(x, y + 2)
         );
         const waterDepth = anyCoast ? 0 : nearCoast ? 1 : 2;
+        const mtn = t.terrain === 'mountain';
+        const mtnNegX = mtn && isMtn(x - 1, y);
+        const mtnPosX = mtn && isMtn(x + 1, y);
+        const mtnNegY = mtn && isMtn(x, y - 1);
+        const mtnPosY = mtn && isMtn(x, y + 1);
+        const mtnCount = Number(mtnNegX) + Number(mtnPosX) + Number(mtnNegY) + Number(mtnPosY);
+        const th = t.height;
         drawGroundTile(
-          g,
+          wet && !t.road ? this.waterGround : this.ground,
           x,
           y,
           t.terrain,
@@ -938,18 +1177,53 @@ export class ValleyRenderer {
           t.road,
           pal,
           {
-            height: t.height,
+            height: th,
             frontLeft: tileAt(p, x, y + 1)?.height ?? -1,
             frontRight: tileAt(p, x + 1, y)?.height ?? -1,
             // built-up ground and streets are held up by masonry, not bare earth
             urban: t.road || !!t.buildingId || !!tileAt(p, x, y + 1)?.road || !!tileAt(p, x + 1, y)?.road,
-            backLeftHigher: (tileAt(p, x - 1, y)?.height ?? t.height) > t.height,
-            backRightHigher: (tileAt(p, x, y - 1)?.height ?? t.height) > t.height,
+            backLeftHigher: (tileAt(p, x - 1, y)?.height ?? th) > th,
+            backRightHigher: (tileAt(p, x, y - 1)?.height ?? th) > th,
             coastNegX,
             coastNegY,
             coastPosX,
             coastPosY,
+            diagLandTop: wet && isLand(x - 1, y - 1),
+            diagLandRight: wet && isLand(x + 1, y - 1),
+            diagLandBottom: wet && isLand(x + 1, y + 1),
+            diagLandLeft: wet && isLand(x - 1, y + 1),
+            shoreSandNegX: coastNegX && isSand(x - 1, y),
+            shoreSandNegY: coastNegY && isSand(x, y - 1),
+            shoreSandPosX: coastPosX && isSand(x + 1, y),
+            shoreSandPosY: coastPosY && isSand(x, y + 1),
+            wetNegX: !wet && isWet(x - 1, y),
+            wetNegY: !wet && isWet(x, y - 1),
+            wetPosX: !wet && isWet(x + 1, y),
+            wetPosY: !wet && isWet(x, y + 1),
             waterDepth,
+            sameFertileNegX: (t.terrain === 'fertile' || t.terrain === 'terrace') && isFertileLike(x - 1, y) && isSameH(x - 1, y, th),
+            sameFertileNegY: (t.terrain === 'fertile' || t.terrain === 'terrace') && isFertileLike(x, y - 1) && isSameH(x, y - 1, th),
+            sameFertilePosX: (t.terrain === 'fertile' || t.terrain === 'terrace') && isFertileLike(x + 1, y) && isSameH(x + 1, y, th),
+            sameFertilePosY: (t.terrain === 'fertile' || t.terrain === 'terrace') && isFertileLike(x, y + 1) && isSameH(x, y + 1, th),
+            sameSandNegX: t.terrain === 'sand' && isSand(x - 1, y) && isSameH(x - 1, y, th),
+            sameSandNegY: t.terrain === 'sand' && isSand(x, y - 1) && isSameH(x, y - 1, th),
+            sameSandPosX: t.terrain === 'sand' && isSand(x + 1, y) && isSameH(x + 1, y, th),
+            sameSandPosY: t.terrain === 'sand' && isSand(x, y + 1) && isSameH(x, y + 1, th),
+            adjSandNegX: !wet && t.terrain !== 'sand' && isSand(x - 1, y) && isSameH(x - 1, y, th),
+            adjSandNegY: !wet && t.terrain !== 'sand' && isSand(x, y - 1) && isSameH(x, y - 1, th),
+            adjSandPosX: !wet && t.terrain !== 'sand' && isSand(x + 1, y) && isSameH(x + 1, y, th),
+            adjSandPosY: !wet && t.terrain !== 'sand' && isSand(x, y + 1) && isSameH(x, y + 1, th),
+            adjForestNegX: t.terrain === 'grass' && isForestAt(x - 1, y, th),
+            adjForestNegY: t.terrain === 'grass' && isForestAt(x, y - 1, th),
+            adjForestPosX: t.terrain === 'grass' && isForestAt(x + 1, y, th),
+            adjForestPosY: t.terrain === 'grass' && isForestAt(x, y + 1, th),
+            mtnNegX,
+            mtnPosX,
+            mtnNegY,
+            mtnPosY,
+            mtnCount,
+            landPattern: this.terrainPatterns?.landPattern ?? null,
+            waterPattern: this.terrainPatterns?.waterPattern ?? null,
           },
           t.roadType,
           detail,
@@ -980,10 +1254,44 @@ export class ValleyRenderer {
             lake: t.terrain === 'lake',
           });
         }
+        if (t.terrain === 'forest' && t.deposit > 0) this.forestTiles.push([x, y]);
+        if (t.terrain === 'mountain' && !t.road) this.mountainTiles.push([x, y]);
         if (t.road) this.roadTiles.push([x, y]);
         if (t.road && t.paved && t.roadType === 'dirt') this.pavedRoadTiles.push([x, y]);
       }
+    this.syncMountains(p, pal, detail);
     this.drawWater(pal);
+  }
+
+  /**
+   * Builds depth-sorted monumental multi-tile alpine mountain massifs and connecting ridge saddles
+   * inside `this.objects` so real mountain ranges tower realistically across multiple tiles.
+   */
+  private syncMountains(p: Province, pal: SeasonPalette, detail: ArtDetail): void {
+    for (const node of this.mountainNodes) node.destroy({ children: true });
+    this.mountainNodes.length = 0;
+    this.mountainSummits = [];
+
+    const layout = analyzeMountainRanges(p);
+    for (const saddle of layout.saddles) {
+      const g = new Graphics();
+      drawMountainSaddle(g, saddle, pal, detail);
+      g.zIndex = saddle.zIndex;
+      g.cullable = true;
+      this.objects.addChild(g);
+      this.mountainNodes.push(g);
+    }
+
+    for (const peak of layout.peaks) {
+      const g = new Graphics();
+      drawMountainMassif(g, peak, pal, detail);
+      g.position.set(peak.cx, peak.cy);
+      g.zIndex = peak.zIndex;
+      g.cullable = true;
+      this.objects.addChild(g);
+      this.mountainNodes.push(g);
+      this.mountainSummits.push({ x: peak.summitX, y: peak.summitY, height: peak.peakHeight });
+    }
   }
 
   private drawWater(pal: SeasonPalette): void {
@@ -992,83 +1300,150 @@ export class ValleyRenderer {
     if (!this.waterCells.length) return;
     // Viewport culling skips offscreen water tiles; precomputed shoreline flags avoid tileAt() lookups.
     const bounds = this.visibleWorldBounds(84);
-    const t = this.time / 950;
+    const timeSec = this.time / 1000;
     const layers = this.opts.cacheBodies ? 2 : 3;
     const overcast = this.dropKind === 'overcast' || this.dropKind === 'rain';
     const glintCol = this.night > 0.45 ? 0xd9ecff : 0xfffce8;
     const troughCol = 0x10364c;
-    const foamCol = 0xf2fbff;
+    const foamCol = 0xf4fcff;
 
     for (const cell of this.waterCells) {
       const { x, y, ox, oy, depth, lake } = cell;
       if (ox < bounds.minX || ox > bounds.maxX || oy < bounds.minY || oy > bounds.maxY) continue;
-      const waveSpeed = lake ? 0.65 : 1.0;
-      const phase = t * waveSpeed + x * 0.56 + y * 0.78;
-      const cross = t * 0.48 - x * 0.38 + y * 0.62;
-      const swell = Math.sin(phase) * (lake ? 1.5 : 2.6);
+      const wave = sampleWaveHeight(x, y, timeSec, lake, this.dropKind);
+      const waveSpeed = lake ? 0.72 : 1.08;
+      const phase = timeSec * 1.45 * waveSpeed + x * 0.58 + y * 0.82;
 
-      // 1. Rolling multi-frequency Bezier wave crests with subtle dark troughs beneath
+      // 1. Multi-frequency Gerstner wave crests & shaded troughs strictly confined inside the isometric diamond
       for (let layer = 0; layer < layers; layer++) {
-        const lp = phase + layer * 1.45;
-        const shift = Math.sin(lp) * (3.2 + layer * 1.1) + Math.cos(cross + layer) * 1.2;
-        const yy = oy + 7.5 + layer * 6.8 + swell * 0.52;
-        const crestH = (lake ? 1.8 : 2.8) * Math.sin(lp * 0.8 + 0.6);
+        const lp = phase + layer * 1.48;
+        const dy = Math.max(5.5, Math.min(26.5, 8.2 + layer * 6.5 + wave.elevation * 0.52));
+        const yy = oy + dy;
+        const diamondHalf = (1 - Math.abs(dy - 16) / 16) * 32;
+        const maxReach = Math.max(3, diamondHalf - 4.5);
+        const shift = Math.max(
+          -maxReach * 0.34,
+          Math.min(maxReach * 0.34, wave.driftX * 0.85 + Math.sin(lp) * (1.8 + layer * 0.6)),
+        );
+        const halfSpan = Math.min(12.5, Math.max(3, maxReach - Math.abs(shift)));
+        const x1 = ox + shift - halfSpan;
+        const x2 = ox + shift + halfSpan;
+        const xm = ox + shift;
+        const crestH = (lake ? 1.4 : 2.4) * (0.45 + 0.55 * Math.sin(lp * 0.85 + 0.5));
         const alpha = (depth === 0 ? 0.24 : 0.16) + (Math.sin(lp) + 1) * 0.15;
-        // Subtle shadow trough just below the crest for liquid depth relief
-        if (layer === 1 && !lake) {
-          g.moveTo(ox - 13 + shift, yy + 1.8)
-            .quadraticCurveTo(ox - 2 + shift, yy + 3.6 + crestH * 0.35, ox + 11 + shift, yy + 1.4)
-            .stroke({ color: troughCol, width: 1.4, alpha: 0.14 });
+        // Shadowed wave trough beneath primary swell for physical liquid volume
+        if (layer === 1 && halfSpan >= 5) {
+          g.moveTo(x1 + 1, yy + 1.5)
+            .quadraticCurveTo(xm, yy + 3.2 + crestH * 0.35, x2 - 1, yy + 1.4)
+            .stroke({ color: troughCol, width: lake ? 1.0 : 1.45, alpha: lake ? 0.1 : 0.16 });
         }
-        // Sunlit curved water ripple crest
-        g.moveTo(ox - 15 + shift, yy + 0.6)
-          .quadraticCurveTo(ox - 2 + shift, yy - crestH, ox + 12 + shift, yy + 0.4)
+        // Sunlit curved water wave crest
+        g.moveTo(x1, yy + 0.5)
+          .quadraticCurveTo(xm, yy - crestH, x2, yy + 0.4)
           .stroke({
             color: pal.waterLight,
-            width: layer === 1 ? 1.45 : 0.9,
+            width: layer === 1 ? 1.45 : 0.95,
             alpha,
             cap: 'round',
           });
       }
 
-      // 2. Shimmering sunlit / moonlit caustic glints sparkling on wave peaks
-      if (!overcast && ((x * 7 + y * 13) % 3 !== 0)) {
-        const sparkle = Math.pow(Math.max(0, Math.sin(t * 1.9 + x * 1.7 + y * 2.3)), 5);
-        if (sparkle > 0.18) {
-          const sx = ox + Math.sin(cross) * 9;
-          const sy = oy + 14 + Math.cos(phase) * 4.5;
-          const sr = 1.6 + sparkle * 2.8;
-          g.moveTo(sx - sr, sy).lineTo(sx + sr, sy)
-            .stroke({ color: glintCol, width: 1.0, alpha: sparkle * 0.72, cap: 'round' });
-          g.circle(sx, sy, 0.75 + sparkle * 0.7).fill({ color: 0xffffff, alpha: sparkle * 0.82 });
-        }
+      // 2. Wind-whipped open-sea whitecaps when swells crest during brisk/rainy weather
+      if (!lake && depth >= 1 && wave.whitecap > 0.22) {
+        const wdy = Math.max(8, Math.min(24, 15.5 + wave.elevation * 0.4));
+        const wMax = Math.max(2, (1 - Math.abs(wdy - 16) / 16) * 32 - 8);
+        const wx = ox + Math.max(-wMax, Math.min(wMax, wave.driftX * 1.1));
+        const wy = oy + wdy;
+        const capLen = 2.6 + wave.whitecap * 4.4;
+        g.moveTo(wx - capLen, wy + 0.4)
+          .quadraticCurveTo(wx, wy - 1.5, wx + capLen, wy + 0.3)
+          .stroke({ color: foamCol, width: 1.5, alpha: wave.whitecap * 0.58, cap: 'round' });
       }
 
-      // 3. Lapping dual-wave coastal surf & lacy breaking foam along all 4 shoreline edges
+      // 3. Shimmering sunlit / moonlit specular glints sparkling on tilted wave facets
+      if (!overcast && ((x * 7 + y * 13) % 3 !== 0) && wave.glint > 0.16) {
+        const sdy = Math.max(7, Math.min(25, 15 + wave.elevation * 0.8));
+        const sMaxX = Math.max(2, (1 - Math.abs(sdy - 16) / 16) * 32 - 7);
+        const sx = ox + Math.max(-sMaxX, Math.min(sMaxX, wave.driftX * 1.6));
+        const sy = oy + sdy;
+        const sr = 1.6 + wave.glint * 2.8;
+        g.moveTo(sx - sr, sy).lineTo(sx + sr, sy)
+          .stroke({ color: glintCol, width: 1.0, alpha: wave.glint * 0.75, cap: 'round' });
+        g.circle(sx, sy, 0.75 + wave.glint * 0.65).fill({ color: 0xffffff, alpha: wave.glint * 0.84 });
+      }
+
+      // 4. Lapping dual-wave coastal surf & lacy breaking foam along all 4 shoreline edges
       const hasCoast = cell.coastTop || cell.coastLeft || cell.coastRight || cell.coastBottom;
       if (hasCoast) {
-        const lap1 = (Math.sin(phase * 1.15) + 1) * 0.5; // 0..1 advancing toward shore
-        const lap2 = (Math.sin(phase * 1.15 + Math.PI) + 1) * 0.5;
+        const surge = this.dropKind === 'rain' ? 1.25 : 1.0;
+        const lap1 = (Math.sin(phase * 1.1) + 1) * 0.5;
+        const lap2 = (Math.sin(phase * 1.1 + Math.PI) + 1) * 0.5;
         const drawSurfEdge = (ax: number, ay: number, bx: number, by: number, inX: number, inY: number): void => {
-          // Outer breaking foam ribbon lapping gently onto the coast
-          const d1 = 0.08 + lap1 * 0.24;
-          const a1 = 0.18 + (1 - lap1) * 0.44;
-          const mx = (ax + bx) * 0.5 + inX * (d1 * 1.18);
-          const my = (ay + by) * 0.5 + inY * (d1 * 1.18);
+          const d1 = 0.06 + lap1 * 0.25 * surge;
+          const a1 = 0.2 + (1 - lap1) * 0.48;
+          const mx = (ax + bx) * 0.5 + inX * (d1 * 1.2);
+          const my = (ay + by) * 0.5 + inY * (d1 * 1.2);
           g.moveTo(ax + inX * d1, ay + inY * d1)
             .quadraticCurveTo(mx, my, bx + inX * d1, by + inY * d1)
-            .stroke({ color: foamCol, width: 1.85, alpha: a1, cap: 'round' });
-          // Secondary trailing foam line further out
-          const d2 = 0.14 + lap2 * 0.34;
-          const a2 = 0.10 + (1 - lap2) * 0.26;
+            .stroke({ color: foamCol, width: 1.95, alpha: a1, cap: 'round' });
+          const d2 = 0.14 + lap2 * 0.34 * surge;
+          const a2 = 0.12 + (1 - lap2) * 0.28;
           g.moveTo(ax + inX * d2, ay + inY * d2)
-            .quadraticCurveTo((ax + bx) * 0.5 + inX * (d2 * 1.1), (ay + by) * 0.5 + inY * (d2 * 1.1), bx + inX * d2, by + inY * d2)
-            .stroke({ color: pal.waterLight, width: 1.05, alpha: a2, cap: 'round' });
+            .quadraticCurveTo((ax + bx) * 0.5 + inX * (d2 * 1.12), (ay + by) * 0.5 + inY * (d2 * 1.12), bx + inX * d2, by + inY * d2)
+            .stroke({ color: pal.waterLight, width: 1.1, alpha: a2, cap: 'round' });
         };
-        if (cell.coastTop) drawSurfEdge(ox + 2, oy + 1.5, ox + 28, oy + 14.5, -14, 7.5);
-        if (cell.coastLeft) drawSurfEdge(ox - 28, oy + 14.5, ox - 2, oy + 1.5, 14, 7.5);
-        if (cell.coastRight) drawSurfEdge(ox + 28, oy + 17.5, ox + 2, oy + 30.5, -14, -7.5);
-        if (cell.coastBottom) drawSurfEdge(ox - 2, oy + 30.5, ox - 28, oy + 17.5, 14, -7.5);
+        const topFillet = cell.coastLeft && cell.coastTop;
+        const rightFillet = cell.coastTop && cell.coastRight;
+        const bottomFillet = cell.coastRight && cell.coastBottom;
+        const leftFillet = cell.coastBottom && cell.coastLeft;
+        const trimEdge = (
+          ax: number,
+          ay: number,
+          bx: number,
+          by: number,
+          trimA: boolean,
+          trimB: boolean,
+          inX: number,
+          inY: number,
+        ): void => {
+          const t0 = trimA ? 0.42 : 0.06;
+          const t1 = trimB ? 0.58 : 0.94;
+          drawSurfEdge(
+            ax + (bx - ax) * t0,
+            ay + (by - ay) * t0,
+            ax + (bx - ax) * t1,
+            ay + (by - ay) * t1,
+            inX,
+            inY,
+          );
+        };
+        if (cell.coastTop) trimEdge(ox, oy, ox + 32, oy + 16, topFillet, rightFillet, -14, 7.5);
+        if (cell.coastLeft) trimEdge(ox - 32, oy + 16, ox, oy, leftFillet, topFillet, 14, 7.5);
+        if (cell.coastRight) trimEdge(ox + 32, oy + 16, ox, oy + 32, rightFillet, bottomFillet, -14, -7.5);
+        if (cell.coastBottom) trimEdge(ox, oy + 32, ox - 32, oy + 16, bottomFillet, leftFillet, 14, -7.5);
+        // Curved inner-corner surf lapping smoothly along the rounded riverbank fillet
+        const filletAlpha = 0.22 + (1 - lap1) * 0.42;
+        const filletPull = 0.72 + lap1 * 0.24 * surge;
+        if (topFillet) {
+          g.moveTo(ox - 16, oy + 8.5)
+            .quadraticCurveTo(ox, oy + 12 * filletPull, ox + 16, oy + 8.5)
+            .stroke({ color: foamCol, width: 1.75, alpha: filletAlpha, cap: 'round' });
+        }
+        if (rightFillet) {
+          g.moveTo(ox + 16, oy + 8.5)
+            .quadraticCurveTo(ox + 32 - 19 * filletPull, oy + 16, ox + 16, oy + 23.5)
+            .stroke({ color: foamCol, width: 1.75, alpha: filletAlpha, cap: 'round' });
+        }
+        if (bottomFillet) {
+          g.moveTo(ox + 16, oy + 23.5)
+            .quadraticCurveTo(ox, oy + 32 - 12 * filletPull, ox - 16, oy + 23.5)
+            .stroke({ color: foamCol, width: 1.75, alpha: filletAlpha, cap: 'round' });
+        }
+        if (leftFillet) {
+          g.moveTo(ox - 16, oy + 23.5)
+            .quadraticCurveTo(ox - 32 + 19 * filletPull, oy + 16, ox - 16, oy + 8.5)
+            .stroke({ color: foamCol, width: 1.75, alpha: filletAlpha, cap: 'round' });
+        }
       }
     }
   }
@@ -1101,25 +1476,37 @@ export class ValleyRenderer {
       c.position.set(isoX(x + 0.5, y + 0.5), isoY(x + 0.5, y + 0.5) - t.height * HEIGHT_PX);
       c.zIndex = x + y + 1;
       let sway: Container | null = null;
+      const trees: TreeSwayHandle[] = [];
       c.cullable = true;
       if (t.terrain === 'stone') {
         c.addChild(this.sprite(`rock|${t.variant}|${bucket > 0}`, (g) => drawRocks(g, t.variant, bucket > 0)));
       } else {
+        const floor = new Container();
         const stumps = new Container();
         sway = new Container();
+        if (bucket > 0) {
+          floor.addChild(this.sprite(`funder|${season}|${t.variant}`, (g) => drawForestUndergrowth(g, pal, t.variant)));
+        }
+        // Lush 3-tree multi-canopy forest grove (tall canopy, mid-story, edge sapling)
         const spots: [number, number, number][] = [
-          [-9 + t.variant, -3, 1],
-          [9 - t.variant, 4, 0.82],
+          [-9 + (t.variant % 3), -4, 1.04],
+          [8 - (t.variant % 3), -1, 0.9],
+          [-1 + ((t.variant + x) % 5 - 2), 5, 0.78],
         ];
         spots.forEach(([sx, sy, scale], n) => {
-          const standing = bucket === 3 || (bucket === 2 && n === 0) || (bucket === 1 && n === 1);
+          const standing =
+            bucket === 3 ||
+            (bucket === 2 && n < 2) ||
+            (bucket === 1 && n === 2);
           if (standing) {
-            const kind = (t.variant + n + x) % pal.leaf.length;
-            const s = bucket === 1 ? 0.7 : scale;
+            const kind = (t.variant + n * 3 + x + y) % 4;
+            const s = bucket === 1 ? 0.68 : scale;
             const holder = new Container();
-            holder.addChild(this.sprite(`tree|${season}|${kind}|${s}`, (g) => drawTree(g, pal, kind, s)));
+            holder.addChild(this.sprite(`tree|${season}|${kind}|${s.toFixed(2)}`, (g) => drawTree(g, pal, kind, s)));
             holder.position.set(sx, sy);
             sway!.addChild(holder);
+            const stiffness = kind === 2 ? 1.32 : kind === 0 ? 1.15 : kind === 1 ? 0.96 : 0.8;
+            trees.push({ holder, stiffness, phase: (x * 7 + y * 13 + n * 2.3) % 6.28 });
           } else {
             const holder = new Container();
             holder.addChild(this.sprite('stump', (g) => drawStump(g)));
@@ -1127,10 +1514,10 @@ export class ValleyRenderer {
             stumps.addChild(holder);
           }
         });
-        c.addChild(stumps, sway);
+        c.addChild(floor, stumps, sway);
       }
       this.objects.addChild(c);
-      view = { c, sway, sig, phase: (x * 7 + y * 13) % 6 };
+      view = { c, sway, trees, sig, phase: (x * 7 + y * 13) % 6 };
       this.propViews.set(i, view);
     }
     for (const [i, view] of this.propViews) {
@@ -1149,6 +1536,7 @@ export class ValleyRenderer {
     dt: number,
     motion: boolean,
   ): void {
+    const fxBudget = cinematicBudgetFor(view.detail, this.opts.cacheBodies);
     const seen = new Set<string>();
     this.flagTimer += dt;
     const flagNow = this.flagTimer > 90;
@@ -1172,8 +1560,12 @@ export class ValleyRenderer {
         c.position.set(isoX(b.x, b.y), isoY(b.x, b.y) - base * HEIGHT_PX);
         c.zIndex = b.x + w + b.y + h - 1;
         // a non-square building seen from the side: its art mirrored swaps width and depth
-        if (isSwapped(b)) c.scale.x = -1;
+        const mirrorSign: 1 | -1 = isSwapped(b) ? -1 : 1;
+        if (mirrorSign === -1) c.scale.x = -1;
         this.objects.addChild(c);
+        const cx = isoX(b.x + w / 2, b.y + h / 2);
+        const cy = isoY(b.x + w / 2, b.y + h / 2) - base * HEIGHT_PX;
+        const span = (w + h) * 0.5;
         bv = {
           c,
           body,
@@ -1189,8 +1581,40 @@ export class ValleyRenderer {
           seed: buildingArtSeed(b.id),
           rotors: [],
           glowBuilt: false,
+          state: b.state,
+          level: b.level,
+          pop: this.hasSyncedBuildings && motion ? 0 : 1,
+          mirrorSign,
+          cx,
+          cy,
+          span,
         };
         this.buildingViews.set(b.id, bv);
+        if (this.hasSyncedBuildings && motion) {
+          this.cinematicFx.emitPlacementBurst(cx, cy, span, fxBudget.maxActionParticles);
+        }
+      } else if (this.hasSyncedBuildings && motion) {
+        const finishedBuild = bv.state !== 'active' && b.state === 'active';
+        const leveledUp = b.level > bv.level;
+        if (finishedBuild || leveledUp) {
+          bv.pop = 0;
+          this.cinematicFx.emitCompletionBurst(bv.cx, bv.cy, bv.span, fxBudget.maxActionParticles);
+        }
+        bv.state = b.state;
+        bv.level = b.level;
+      }
+      // Elastic spring pop-in animation when a building is placed, completed, or upgraded
+      if (bv.pop < 1) {
+        if (!motion) {
+          bv.pop = 1;
+          bv.c.scale.set(bv.mirrorSign, 1);
+        } else {
+          bv.pop = Math.min(1, bv.pop + dt / 270);
+          const u = bv.pop;
+          // Overshoot spring curve: 0.78 -> 1.055 -> 1.0
+          const scale = u >= 1 ? 1 : 1 - 0.22 * Math.exp(-5.2 * u) * Math.cos(u * Math.PI * 1.65);
+          bv.c.scale.set(bv.mirrorSign * scale, scale);
+        }
       }
       const staffed = specOf(b).workerSlots === 0 || b.workers > 0;
       const progress = b.state === 'active' ? 0 : b.progressTicks;
@@ -1245,12 +1669,16 @@ export class ValleyRenderer {
     }
     for (const [id, bv] of this.buildingViews) {
       if (!seen.has(id)) {
+        if (this.hasSyncedBuildings && motion) {
+          this.cinematicFx.emitDemolishBurst(bv.cx, bv.cy, bv.span, fxBudget.maxActionParticles);
+        }
         if (bv.body.isCachedAsTexture) bv.body.cacheAsTexture(false);
         if (bv.glow.isCachedAsTexture) bv.glow.cacheAsTexture(false);
         bv.c.destroy({ children: true });
         this.buildingViews.delete(id);
       }
     }
+    this.hasSyncedBuildings = true;
   }
 
   private redrawBuilding(bv: BuildingView, b: BuildingInstance, pal: SeasonPalette, detail: ArtDetail): void {
@@ -1307,7 +1735,7 @@ export class ValleyRenderer {
     if (!cacheable && bv.body.isCachedAsTexture) bv.body.cacheAsTexture(false);
     if (cacheable) {
       if (bv.body.isCachedAsTexture) bv.body.updateCacheTexture();
-      else bv.body.cacheAsTexture({ resolution: this.opts.resolution >= 2 ? 2 : 1.5, antialias: this.opts.antialias });
+      else bv.body.cacheAsTexture({ resolution: this.hdSpriteRes, antialias: this.opts.antialias });
     }
     this.tintKey = -1;
     const height = bv.info.height;
@@ -1406,13 +1834,13 @@ export class ValleyRenderer {
     bv.glow.clear();
     drawStyledBuilding(bv.glow, b, pal, detail, bv.seed, true, swapped);
     if (this.opts.cacheBodies && b.state === 'active') {
-      bv.glow.cacheAsTexture({ resolution: this.opts.resolution >= 2 ? 2 : 1.5, antialias: this.opts.antialias });
+      bv.glow.cacheAsTexture({ resolution: this.hdSpriteRes, antialias: this.opts.antialias });
     }
     bv.glowBuilt = true;
   }
 
   /** Shared generated texture cached in this.atlas (particles, weather drops, cloud shadows, birds). */
-  private sharedTexture(key: string, draw: (g: Graphics) => void, resolution = 2): { tex: Texture; x: number; y: number } {
+  private sharedTexture(key: string, draw: (g: Graphics) => void, resolution = this.hdSpriteRes): { tex: Texture; x: number; y: number } {
     let entry = this.atlas.get(key);
     if (!entry) {
       const g = new Graphics();
@@ -1428,7 +1856,7 @@ export class ValleyRenderer {
 
   /** Pre-rendered texture for a repeated prop (trees, rocks): one draw call batch, not a Graphics each. */
   private sprite(key: string, draw: (g: Graphics) => void): Sprite {
-    const entry = this.sharedTexture(key, draw, 2);
+    const entry = this.sharedTexture(key, draw, this.hdSpriteRes);
     const s = new Sprite(entry.tex);
     s.position.set(entry.x, entry.y);
     return s;
@@ -1476,7 +1904,8 @@ export class ValleyRenderer {
 
   /** Day/night & smooth dawn/dusk atmosphere: tints the world and fades lit windows lazily. */
   private updateLight(view: RendererView, hour: number, dt: number): void {
-    const target = view.dayNight ? nightFactor(hour) : 0;
+    const forcePreview = view.lightingOverride && view.lightingOverride !== 'live';
+    const target = view.dayNight || forcePreview ? nightFactor(hour) : 0;
     const rate = view.reducedMotion ? 1 : Math.min(1, dt / 420);
     this.night += (target - this.night) * rate;
     if (Math.abs(this.night - target) < 0.004) this.night = target;
@@ -1488,11 +1917,16 @@ export class ValleyRenderer {
     let tint = mix(0xffffff, 0x263858, this.night * 0.92);
     if (atmos.warmth > 0.005) tint = mix(tint, atmos.warmColor, atmos.warmth);
     if (this.dropKind === 'overcast' || this.dropKind === 'rain') tint = mix(tint, 0xb8c2cc, 0.24);
-    this.ground.tint = tint;
+    this.waterGround.tint = tint;
     this.waterFx.tint = tint;
+    this.ground.tint = tint;
+    this.worldWeatherGround.tint = tint;
+    this.worldWeatherAir.tint = tint;
     this.workScenes.setTint(tint);
     this.frontier.setTint(tint);
     for (const pv of this.propViews.values()) pv.c.tint = tint;
+    const peakTint = this.night > 0.15 ? mix(tint, 0x45608a, this.night * 0.18) : tint;
+    for (const m of this.mountainNodes) m.tint = peakTint;
     for (const w of this.walkers) w.c.tint = tint;
     for (const w of this.matchFans) w.c.tint = tint;
     for (const car of this.trafficCars) car.sprite.tint = tint;
@@ -1553,69 +1987,31 @@ export class ValleyRenderer {
     }
   }
 
-  /** Rain and snow in screen space using a pooled Sprite batch (1 shared texture = 1 draw call). */
+  /** Dynamic isometric valley weather: rain showers & splashes, autumn falling leaves, winter snow drifts. */
   private updateWeather(view: RendererView, day: number, season: Season, dt: number, motion: boolean): void {
     const kind: Weather = view.weather ? weatherFor(view.game.seed, day, season) : 'clear';
-    const { width, height } = this.app.screen;
-    const want = !motion || (kind !== 'rain' && kind !== 'snow')
-      ? 0
-      : Math.min(180, Math.round((width * height) / (kind === 'rain' ? 7500 : 9500) * (this.opts.cacheBodies ? 0.6 : 1)));
     if (kind !== this.dropKind) {
-      while (this.drops.length) {
-        const d = this.drops.pop()!;
-        d.s.visible = false;
-        this.dropPool.push(d.s);
-      }
       this.dropKind = kind;
       this.tintKey = -1;
     }
-    if (want > 0) {
-      const tex = kind === 'rain'
-        ? this.sharedTexture('fx|rain', (g) => {
-          g.moveTo(0, 0).lineTo(-2.2, 10).stroke({ color: 0xd7ebfa, width: 1.15, alpha: 0.58 });
-        }).tex
-        : this.sharedTexture('fx|snow', (g) => {
-          g.circle(0, 0, 2.6).fill({ color: 0xffffff, alpha: 0.3 });
-          g.circle(0, 0, 1.5).fill({ color: 0xffffff, alpha: 0.92 });
-        }).tex;
-      while (this.drops.length < want) {
-        let s = this.dropPool.pop();
-        if (!s) {
-          s = new Sprite(tex);
-          this.fx.addChild(s);
-        } else {
-          s.texture = tex;
-          s.visible = true;
-        }
-        s.scale.set(kind === 'rain' ? 0.9 + Math.random() * 0.35 : 0.7 + Math.random() * 0.65);
-        const d = {
-          s,
-          x: Math.random() * width,
-          y: Math.random() * height,
-          v: kind === 'rain' ? 0.55 + Math.random() * 0.25 : 0.035 + Math.random() * 0.03,
-          d: Math.random() * 6,
-        };
-        s.position.set(d.x, d.y);
-        this.drops.push(d);
-      }
-    }
-    while (this.drops.length > want) {
-      const d = this.drops.pop()!;
-      d.s.visible = false;
-      this.dropPool.push(d.s);
-    }
-    if (!this.drops.length) return;
-    const speed = Math.max(0.6, SPEED_FACTOR[view.game.speed] ?? 1);
-    for (const d of this.drops) {
-      d.y += d.v * dt * speed;
-      d.x += kind === 'rain' ? -0.12 * dt * speed : Math.sin(this.time / 900 + d.d) * 0.25;
-      if (d.y > height + 10) {
-        d.y = -10;
-        d.x = Math.random() * width;
-      }
-      if (d.x < -10) d.x = width + 5;
-      d.s.position.set(d.x, d.y);
-    }
+    const { width, height } = this.app.screen;
+    this.weatherFx.update({
+      day,
+      season,
+      weather: kind,
+      enabled: view.weather,
+      motion,
+      dt,
+      time: this.time,
+      speedFactor: SPEED_FACTOR[view.game.speed] ?? 1,
+      detail: view.detail,
+      lowQuality: this.opts.cacheBodies,
+      screenWidth: width,
+      screenHeight: height,
+      worldBounds: this.visibleWorldBounds(120),
+      waterTiles: this.waterTiles,
+      forestTiles: this.forestTiles,
+    });
   }
 
   /** Auto quality: a sustained low frame rate asks the app to step quality down. */
@@ -1863,9 +2259,13 @@ export class ValleyRenderer {
       }
       const fx = b.x + (b.tx - b.x) * b.t + 0.5;
       const fy = b.y + (b.ty - b.y) * b.t + 0.5;
-      b.c.position.set(isoX(fx, fy), isoY(fx, fy) + Math.sin(this.time / 500 + b.x) * 0.8);
+      const onLake = tileAt(p, Math.floor(fx), Math.floor(fy))?.terrain === 'lake';
+      const buoy = motion ? boatBuoyancy(fx, fy, this.time / 1000, onLake, this.dropKind) : { heaveY: 0, pitchRad: 0 };
+      const facing = b.tx - b.x - (b.ty - b.y) < 0 ? -1 : 1;
+      b.c.position.set(isoX(fx, fy), isoY(fx, fy) + buoy.heaveY);
       b.c.zIndex = fx + fy;
-      b.c.scale.x = b.tx - b.x - (b.ty - b.y) < 0 ? -1 : 1;
+      b.c.scale.x = facing;
+      b.c.rotation = buoy.pitchRad * facing;
     }
   }
 
@@ -1943,6 +2343,10 @@ export class ValleyRenderer {
           .filter(([x, y]) => isRoad(x, y));
         const forward = options.filter(([x, y]) => x !== w.from[0] || y !== w.from[1]);
         const pool = forward.length ? forward : options;
+        if (!forward.length && pool.length && !w.cart) {
+          // Turning around at a dead end keeps the pedestrian on the same physical sidewalk.
+          w.side = -w.side;
+        }
         w.prev = w.from;
         w.from = w.to;
         if (pool.length) w.to = pool[Math.floor(Math.random() * pool.length)]!;
@@ -1954,14 +2358,33 @@ export class ValleyRenderer {
       const lift = this.hz(p, w.from[0], w.from[1]) * (1 - w.t) + this.hz(p, w.to[0], w.to[1]) * w.t;
       const dx = w.to[0] - w.from[0];
       const dy = w.to[1] - w.from[1];
-      const paved = !!tileAt(p, w.from[0], w.from[1])?.paved && !!tileAt(p, w.to[0], w.to[1])?.paved;
-      const sidewalk = paved && !w.cart && (dx !== 0 || dy !== 0);
-      const [wx, wy] = sidewalk ? pedestrianSidewalkOffset(dx, dy, w.side) : [0, 0];
+      const prevDx = w.from[0] - w.prev[0];
+      const prevDy = w.from[1] - w.prev[1];
+      const roadKindOf = (x: number, y: number): SidewalkRoadKind => {
+        const rt = tileAt(p, x, y)?.roadType;
+        if (rt === 'bridge') return 'bridge';
+        if (rt === 'stairs' || rt === 'mountain' || rt === 'tunnel') return 'narrow';
+        return 'street';
+      };
+      const sidewalk = !w.cart && (dx !== 0 || dy !== 0);
+      const fromKind = roadKindOf(w.from[0], w.from[1]);
+      const toKind = roadKindOf(w.to[0], w.to[1]);
+      let [wx, wy] = sidewalk
+        ? smoothPedestrianSidewalkOffset(prevDx, prevDy, dx, dy, w.t, w.side, fromKind, toKind)
+        : [0, 0];
+      if (sidewalk && toKind === 'street') {
+        // Subtle per-person lateral spread keeps passing pedestrians naturally spaced on the sidewalk.
+        const spread = ((w.citizen % 3) - 1) * 0.012;
+        wx += -dy * spread;
+        wy += dx * spread;
+      } else if (!w.cart && dx === 0 && dy === 0) {
+        wx = w.side < 0 ? -0.36 : 0.36;
+      }
       w.c.position.set(
-        isoX(fx + wx, fy + wy) + (sidewalk ? 0 : w.side),
-        isoY(fx + wx, fy + wy) + bob + (sidewalk ? 0 : w.side * 0.25) - lift,
+        isoX(fx + wx, fy + wy) + (w.cart ? w.side : 0),
+        isoY(fx + wx, fy + wy) + bob + (w.cart ? w.side * 0.25 : 0) - lift,
       );
-      w.c.zIndex = fx + fy + 0.015;
+      w.c.zIndex = fx + wx + fy + wy + 0.015;
       if (w.cart) w.c.scale.x = dx - dy < 0 ? -1 : 1;
       if (w.body && w.look) {
         // stride frame follows real walking speed; standing figures hold frame 0

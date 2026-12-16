@@ -2619,3 +2619,1031 @@ html, body, #root, .game-screen {
 .daylight-samples figure { margin: .5rem 0; }
 .daylight-samples canvas { display: block; width: 100%; height: auto; cursor: crosshair; }
 .daylight-match button { margin: .2rem; }
+
+/* ==========================================================================
+   Enhanced Opening Screen, Developed-City Vista Selector & Living UI Motion
+   ========================================================================== */
+
+/* --- Keyframes (compositor-only: transform, opacity, filter) --- */
+@keyframes eov-title-pan {
+  0% {
+    transform: scale(1.03) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.09) translate3d(-1.4%, -0.8%, 0);
+  }
+  100% {
+    transform: scale(1.05) translate3d(1.1%, 0.6%, 0);
+  }
+}
+
+@keyframes eov-mote-rise {
+  0% {
+    transform: translate3d(0, 108vh, 0) scale(0.7);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.72;
+  }
+  75% {
+    opacity: 0.5;
+  }
+  100% {
+    transform: translate3d(28px, -14vh, 0) scale(1.25);
+    opacity: 0;
+  }
+}
+
+@keyframes eov-title-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-18px, 12px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes eov-stagger-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes eov-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes eov-modal-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes eov-vista-reveal {
+  from {
+    opacity: 0.15;
+    transform: scale(1.06);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1.01);
+  }
+}
+
+@keyframes eov-vista-drift {
+  0% {
+    transform: scale(1.02) translate3d(0%, 0%, 0);
+  }
+  50% {
+    transform: scale(1.08) translate3d(-1.5%, -1%, 0);
+  }
+  100% {
+    transform: scale(1.04) translate3d(1.2%, 0.7%, 0);
+  }
+}
+
+@keyframes eov-check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.45) rotate(-18deg);
+  }
+  70% {
+    opacity: 1;
+    transform: scale(1.16) rotate(4deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes eov-sheen-sweep {
+  from {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  to {
+    transform: translateX(260%) skewX(-22deg);
+  }
+}
+
+@keyframes eov-hud-drop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes eov-toolbar-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@keyframes eov-slide-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes eov-slide-right {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes eov-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+@keyframes eov-chip-gain {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.08); filter: brightness(1.06); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+
+@keyframes eov-chip-loss {
+  0% { transform: scale(1); }
+  35% { transform: scale(0.95); }
+  100% { transform: scale(1); }
+}
+
+@keyframes eov-soft-breathe {
+  0%, 100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.022);
+    filter: brightness(1.05);
+  }
+}
+
+@keyframes eov-centered-breathe {
+  0%, 100% {
+    transform: translateX(-50%) scale(1);
+    opacity: 0.94;
+  }
+  50% {
+    transform: translateX(-50%) scale(1.035);
+    opacity: 1;
+  }
+}
+
+@keyframes eov-bar-shimmer {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(220%); }
+}
+
+@keyframes eov-glyph-hop {
+  0% { transform: translateY(0) scale(1); }
+  45% { transform: translateY(-3px) scale(1.14); }
+  100% { transform: translateY(-1px) scale(1.05); }
+}
+
+/* --- Opening Title Screen Atmosphere & Staggered Entrance --- */
+.title-art {
+  will-change: transform;
+  animation: eov-title-pan 32s ease-in-out infinite alternate;
+}
+
+.title-motes {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.title-mote {
+  position: absolute;
+  top: 0;
+  border-radius: 999px;
+  background: radial-gradient(circle, rgba(255, 232, 168, 0.92) 0%, rgba(235, 180, 92, 0.35) 55%, transparent 100%);
+  animation: eov-mote-rise 13s linear infinite;
+  will-change: transform, opacity;
+}
+
+.title-card {
+  position: relative;
+  z-index: 1;
+  animation: eov-title-card-in 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.title-menu .btn {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    background 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.22s ease;
+  animation: eov-stagger-up 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.title-menu .btn:nth-child(1) { animation-delay: 0.08s; }
+.title-menu .btn:nth-child(2) { animation-delay: 0.13s; }
+.title-menu .btn:nth-child(3) { animation-delay: 0.18s; }
+.title-menu .btn:nth-child(4) { animation-delay: 0.23s; }
+.title-menu .btn:nth-child(5) { animation-delay: 0.28s; }
+.title-menu .btn:nth-child(6) { animation-delay: 0.33s; }
+
+.title-menu .btn:hover:not(:disabled) {
+  transform: translate3d(4px, -1px, 0);
+  box-shadow: 0 6px 18px rgba(8, 13, 10, 0.36);
+}
+
+.title-menu .btn:active:not(:disabled) {
+  transform: translate3d(2px, 1px, 0) scale(0.99);
+}
+
+.title-menu .btn.primary::after,
+.actions .btn.primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transform: translateX(-140%) skewX(-22deg);
+  pointer-events: none;
+}
+
+.title-menu .btn.primary:hover:not(:disabled)::after,
+.actions .btn.primary:hover:not(:disabled)::after {
+  animation: eov-sheen-sweep 0.72s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* --- Modal Entrance Animations & Wide Campaign Dialog --- */
+.modal-backdrop {
+  animation: eov-backdrop-in 0.2s ease-out both;
+}
+
+.modal {
+  animation: eov-modal-pop 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.modal.wide {
+  width: min(63rem, 100%);
+  max-height: min(93dvh, 56rem);
+}
+
+.newgame-lead {
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+
+/* --- Selected City Panoramic Spotlight --- */
+.city-spotlight {
+  position: relative;
+  width: 100%;
+  height: clamp(10.5rem, 23vh, 14.5rem);
+  margin: 0.55rem 0 0.75rem;
+  border-radius: 0.85rem;
+  overflow: hidden;
+  border: 1.5px solid var(--line-strong);
+  box-shadow: 0 12px 28px rgba(34, 24, 11, 0.22);
+  background: #222d26;
+  isolation: isolate;
+}
+
+.city-spotlight-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 45%;
+  animation:
+    eov-vista-reveal 0.45s cubic-bezier(0.16, 1, 0.3, 1) both,
+    eov-vista-drift 22s ease-in-out 0.45s infinite alternate;
+  will-change: transform, opacity;
+}
+
+.city-spotlight-fallback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(135deg, #2d3d35, #4b614e);
+}
+
+.city-spotlight-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(16, 20, 17, 0.08) 0%, rgba(16, 20, 17, 0.32) 48%, rgba(15, 19, 16, 0.88) 100%),
+    linear-gradient(90deg, rgba(15, 19, 16, 0.72) 0%, rgba(15, 19, 16, 0.25) 55%, transparent 100%);
+  pointer-events: none;
+}
+
+.city-spotlight-copy {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 0.9rem 1.15rem;
+  color: #fcf7eb;
+  display: grid;
+  gap: 0.22rem;
+  animation: eov-stagger-up 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.city-spotlight-kicker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #f3d79d;
+  letter-spacing: 0.015em;
+}
+
+.city-spotlight-copy h3 {
+  font-family: var(--font-display);
+  font-size: clamp(1.35rem, 2.2vw, 1.8rem);
+  font-weight: 700;
+  line-height: 1.12;
+  color: #fffaf0;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+
+.city-spotlight-copy p {
+  font-size: 0.84rem;
+  line-height: 1.42;
+  color: rgba(252, 246, 234, 0.92);
+  max-width: 44rem;
+}
+
+/* --- 4 Developed-City Vista Cards --- */
+.city-pick {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0.35rem 0 0.75rem;
+}
+
+@media (min-width: 960px) {
+  .city-pick {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 580px) {
+  .city-pick {
+    grid-template-columns: 1fr;
+  }
+  .city-spotlight {
+    height: 10.5rem;
+  }
+}
+
+.city-card {
+  position: relative;
+  isolation: isolate;
+  padding: 0;
+  gap: 0;
+  min-height: 0;
+  border: 1.5px solid rgba(156, 122, 71, 0.48);
+  border-radius: 0.85rem;
+  background: linear-gradient(180deg, #fffdf8 0%, #f5ebda 100%);
+  box-shadow: 0 4px 12px rgba(43, 30, 14, 0.1);
+  overflow: hidden;
+  transition:
+    transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.22s ease,
+    background 0.22s ease;
+  animation: eov-stagger-up 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation-delay: calc(var(--card-idx, 0) * 55ms);
+}
+
+.city-card:hover {
+  transform: translate3d(0, -4px, 0);
+  border-color: var(--city-accent, #c4842d);
+  box-shadow: 0 12px 24px rgba(36, 25, 10, 0.18);
+}
+
+.city-card:active {
+  transform: translate3d(0, -1px, 0) scale(0.99);
+}
+
+.city-card[aria-pressed='true'] {
+  border-color: var(--city-accent, #c98127);
+  background: linear-gradient(180deg, #fffef9 0%, #f9efd8 100%);
+  box-shadow:
+    0 0 0 2.5px var(--city-accent, #c98127),
+    0 12px 26px rgba(43, 30, 14, 0.2);
+}
+
+.city-trabzon { background: linear-gradient(180deg, #fcfdf9 0%, #eff5ea 100%); }
+.city-edinburgh { background: linear-gradient(180deg, #fafcff 0%, #edf2f8 100%); }
+.city-kyoto { background: linear-gradient(180deg, #fffbfa 0%, #f9eff0 100%); }
+.city-prague { background: linear-gradient(180deg, #fffdf8 0%, #f8efe4 100%); }
+
+.city-vista-frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: linear-gradient(135deg, #2d3e34, #59725c);
+}
+
+.city-vista-frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 250, 232, 0.36), transparent);
+  transform: translateX(-140%) skewX(-22deg);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.city-card:hover .city-vista-frame::after,
+.city-card[aria-pressed='true'] .city-vista-frame::after {
+  animation: eov-sheen-sweep 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.city-card img.city-vista-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  border-radius: 0;
+  background: transparent;
+  display: block;
+  transform: scale(1.01);
+  transition: transform 0.55s cubic-bezier(0.16, 1, 0.3, 1), filter 0.35s ease;
+  will-change: transform;
+}
+
+.city-card:hover img.city-vista-img,
+.city-card:focus-visible img.city-vista-img {
+  transform: scale(1.09);
+  filter: saturate(1.06) contrast(1.02);
+}
+
+.city-card[aria-pressed='true'] img.city-vista-img {
+  transform: scale(1.06);
+  filter: saturate(1.08);
+}
+
+.city-vista-fallback {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0.4rem;
+}
+
+.city-vista-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(16, 22, 18, 0.04) 40%, rgba(16, 20, 16, 0.78) 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.city-vista-arch {
+  position: absolute;
+  left: 0.65rem;
+  right: 0.65rem;
+  bottom: 0.45rem;
+  z-index: 2;
+  color: #fff6e2;
+  font-size: 0.71rem;
+  font-weight: 700;
+  line-height: 1.25;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.city-selected-mark {
+  position: absolute;
+  top: 0.5rem;
+  right: 0.5rem;
+  z-index: 3;
+  width: 1.65rem;
+  height: 1.65rem;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--city-accent, #c98127);
+  color: #ffffff;
+  font-size: 0.88rem;
+  font-weight: 800;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  animation: eov-check-pop 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.city-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.65rem 0.75rem 0.75rem;
+  flex: 1;
+}
+
+.city-card-body h4 {
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  font-weight: 700;
+  margin: 0;
+  color: var(--ink);
+}
+
+.city-card-body .muted {
+  font-size: 0.74rem;
+  line-height: 1.25;
+}
+
+.city-card-body strong {
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+
+.city-card-body small {
+  margin-top: auto;
+  padding-top: 0.3rem;
+  border-top: 1px solid rgba(156, 122, 71, 0.22);
+  font-size: 0.71rem;
+  line-height: 1.35;
+  color: var(--ink-soft);
+}
+
+/* --- Global Tactile Button, Tab & Segmented Control Micro-Animations --- */
+.btn,
+.tab,
+.chip {
+  transition:
+    transform 0.16s cubic-bezier(0.16, 1, 0.3, 1),
+    background 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.2s ease,
+    color 0.18s ease;
+}
+
+.btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn:hover:not(:disabled) {
+  transform: translate3d(0, -1.5px, 0);
+}
+
+.btn:active:not(:disabled) {
+  transform: translate3d(0, 1px, 0) scale(0.985);
+}
+
+.tab:hover {
+  transform: translate3d(0, -1px, 0);
+}
+
+.tab.active {
+  box-shadow: 0 2px 8px rgba(44, 97, 40, 0.2);
+}
+
+/* --- In-Game HUD, Resource Pulses & Toolbar Dock Animations --- */
+.game-screen .top-hud {
+  animation: eov-hud-drop 0.36s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.game-screen .top-hud .hud-resources .chip:hover {
+  transform: translate3d(0, -1px, 0);
+}
+
+.game-screen .top-hud .hud-resources .chip.chip-flash-up {
+  animation: eov-chip-gain 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+  background: rgba(61, 125, 56, 0.18);
+}
+
+.game-screen .top-hud .hud-resources .chip.chip-flash-down {
+  animation: eov-chip-loss 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+  background: rgba(184, 59, 20, 0.14);
+}
+
+.game-screen .top-hud .hud-resources .chip.warn {
+  animation: eov-soft-breathe 2.2s ease-in-out infinite;
+}
+
+.game-screen .hud-time .speed-btn.active {
+  transform: translate3d(0, -1px, 0);
+  box-shadow: 0 4px 10px rgba(44, 97, 40, 0.28);
+}
+
+.game-screen .matchday-chip {
+  animation: eov-soft-breathe 2.8s ease-in-out infinite;
+}
+
+.game-screen .toolbar {
+  animation: eov-toolbar-rise 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.game-screen .toolbar .btn:hover:not(:disabled) {
+  transform: translate3d(0, -3px, 0);
+  box-shadow: 0 6px 14px rgba(43, 30, 14, 0.18);
+}
+
+.game-screen .toolbar .btn:hover:not(:disabled) .glyph,
+.game-screen .toolbar .btn.active .glyph {
+  animation: eov-glyph-hop 0.34s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.game-menu-popover,
+.road-plan-controls {
+  animation: eov-popover-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* --- Side Column Cards, Build Catalog, Inspector & PersonCard --- */
+.game-screen .left-column > .card,
+.game-screen .left-column > .city-news {
+  animation: eov-slide-left 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.game-screen .right-column > .card,
+.game-screen .right-column > .alerts {
+  animation: eov-slide-right 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.game-screen .catalog-item {
+  transition:
+    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.18s ease,
+    box-shadow 0.2s ease,
+    background 0.18s ease;
+  animation: eov-stagger-up 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.game-screen .catalog-item:hover {
+  transform: translate3d(0, -2.5px, 0);
+  box-shadow: 0 8px 18px rgba(43, 30, 14, 0.14);
+}
+
+.building-preview img {
+  transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), filter 0.3s ease;
+}
+
+.catalog-item:hover .building-preview img,
+.catalog-item.active .building-preview img {
+  transform: scale(1.08) translate3d(0, -2px, 0);
+  filter: drop-shadow(0 6px 8px rgba(14, 24, 18, 0.34));
+}
+
+/* --- Animated Progress Bars & Quest Completion Pop --- */
+.bar > span {
+  position: relative;
+  overflow: hidden;
+  transition: width 0.38s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.bar > span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  animation: eov-bar-shimmer 2.6s ease-in-out infinite;
+}
+
+.objectives li.done .check {
+  display: inline-block;
+  animation: eov-check-pop 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* --- Alerts, Toasts, Paused Banner, Surprise Marker & Camera Controls --- */
+.alerts .alert {
+  transition:
+    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.18s ease,
+    background 0.18s ease;
+  animation: eov-slide-right 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.alerts .alert:hover:not(:disabled) {
+  transform: translate3d(-3px, 0, 0);
+  box-shadow: 0 6px 14px rgba(43, 30, 14, 0.16);
+}
+
+.alerts .alert.danger {
+  animation:
+    eov-slide-right 0.24s cubic-bezier(0.16, 1, 0.3, 1) both,
+    eov-soft-breathe 2.4s ease-in-out 0.3s infinite;
+}
+
+.toast {
+  animation: eov-stagger-up 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.18s ease;
+}
+
+.toast:hover {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 8px 20px rgba(43, 30, 14, 0.24);
+}
+
+.paused-banner,
+.game-screen .surprise-marker {
+  animation: eov-centered-breathe 2.4s ease-in-out infinite;
+}
+
+.camera-rotate button {
+  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), background 0.18s ease;
+}
+
+.camera-rotate button:hover {
+  transform: scale(1.1);
+}
+
+.camera-rotate button:active {
+  transform: scale(0.94);
+}
+
+.radar-svg {
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease;
+}
+
+.radar-svg:hover {
+  box-shadow: inset 0 2px 6px rgba(20, 32, 16, 0.35), 0 0 0 2px rgba(196, 167, 116, 0.55);
+}
+
+/* --- Management Panels Interactive Micro-Animations --- */
+.tech,
+.journal li,
+.slot,
+.unit-card,
+.citizen-row,
+.vessel {
+  transition:
+    transform 0.18s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.18s ease,
+    box-shadow 0.2s ease;
+}
+
+.tech:hover,
+.slot:hover,
+.unit-card:hover,
+.citizen-row:hover {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 6px 16px rgba(43, 30, 14, 0.12);
+}
+
+.hex polygon {
+  transition: filter 0.18s ease, stroke-width 0.18s ease, opacity 0.18s ease;
+}
+
+.hex:hover polygon {
+  filter: brightness(1.09);
+}
+
+/* --- AAA Parchment HUD Polish & Photo Showcase Mode --- */
+.game-screen .top-hud .chip-value,
+.game-screen .top-hud .chip-cap,
+.game-screen .top-hud .chip-rate,
+.game-screen .top-hud .hud-date,
+.game-screen .top-hud .hud-clock {
+  font-variant-numeric: tabular-nums;
+}
+
+.game-screen .top-hud,
+.game-screen .toolbar,
+.game-screen .left-column,
+.game-screen .right-column,
+.game-screen .info-strip,
+.game-screen .camera-rotate,
+.game-screen .surprise-marker,
+.game-screen .mobile-drawer-tabs,
+.game-screen .toasts {
+  transition: opacity 220ms cubic-bezier(0.16, 1, 0.3, 1), transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.game-screen .top-hud .hud-menu,
+.game-screen .top-hud .hud-time,
+.game-screen .top-hud .hud-resources,
+.game-screen .toolbar {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 253, 246, 0.72),
+    0 4px 16px rgba(34, 24, 10, 0.14);
+}
+
+.game-screen .camera-photo-btn.active {
+  background: linear-gradient(180deg, #f3e0ad, #e4c67a);
+  border-color: #9e7335;
+  color: #2f200d;
+}
+
+/* Photo Showcase Mode cleanly fades away gameplay HUD so the valley takes center stage. */
+.game-screen.photo-mode-active :is(
+  .top-hud,
+  .left-column,
+  .right-column,
+  .toolbar,
+  .info-strip,
+  .surprise-marker,
+  .mobile-drawer-tabs,
+  .camera-rotate,
+  .toasts
+) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transform: translate3d(0, 8px, 0);
+}
+
+.game-screen.photo-mode-active .top-hud {
+  transform: translate3d(0, -10px, 0);
+}
+
+.photo-mode-bar {
+  position: absolute;
+  left: 50%;
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 26;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.55rem;
+  max-width: calc(100vw - 1.5rem);
+  padding: 0.45rem 0.65rem;
+  border-radius: 16px;
+  background: rgba(252, 247, 236, 0.94);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--line-strong);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 253, 246, 0.85),
+    0 10px 28px rgba(24, 17, 7, 0.28);
+  animation: eov-photo-bar-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.photo-mode-lights {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: rgba(118, 92, 54, 0.1);
+  border: 1px solid rgba(118, 92, 54, 0.18);
+}
+
+.photo-seg-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.36rem 0.68rem;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.photo-seg-btn:hover {
+  background: rgba(255, 252, 245, 0.72);
+}
+
+.photo-seg-btn.active {
+  background: #fffdf7;
+  border-color: rgba(158, 115, 53, 0.55);
+  color: #2f200d;
+  box-shadow: 0 2px 6px rgba(43, 30, 14, 0.12);
+}
+
+.photo-mode-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.photo-mode-actions .btn {
+  font-size: 0.82rem;
+  padding: 0.4rem 0.78rem;
+  white-space: nowrap;
+}
+
+.photo-mode-actions .photo-glide-btn.active {
+  background: #efe3c2;
+  border-color: #9e7335;
+  color: #2f200d;
+}
+
+.photo-shutter-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  background: #fffdf7;
+  animation: eov-shutter-flash 240ms ease-out forwards;
+}
+
+@keyframes eov-photo-bar-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 14px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes eov-shutter-flash {
+  0% {
+    opacity: 0.72;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* --- Strict Reduced-Motion Compliance --- */
+.reduced-motion .title-art,
+.reduced-motion .title-mote,
+.reduced-motion .city-spotlight-img,
+.reduced-motion .bar > span::after,
+.reduced-motion .paused-banner,
+.reduced-motion .surprise-marker,
+.reduced-motion .chip.warn,
+.reduced-motion .matchday-chip,
+.reduced-motion .photo-mode-bar,
+.reduced-motion .photo-shutter-flash {
+  animation: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .title-art,
+  .title-mote,
+  .title-card,
+  .title-menu .btn,
+  .modal-backdrop,
+  .modal,
+  .city-spotlight-img,
+  .city-spotlight-copy,
+  .city-card,
+  .city-selected-mark,
+  .city-vista-frame::after,
+  .game-screen .top-hud,
+  .game-screen .toolbar,
+  .game-screen .left-column,
+  .game-screen .right-column,
+  .game-screen .left-column > *,
+  .game-screen .right-column > *,
+  .game-screen .catalog-item,
+  .game-menu-popover,
+  .road-plan-controls,
+  .bar > span::after,
+  .alerts .alert,
+  .toast,
+  .paused-banner,
+  .game-screen .surprise-marker,
+  .game-screen .matchday-chip,
+  .game-screen .top-hud .hud-resources .chip.warn,
+  .photo-mode-bar,
+  .photo-shutter-flash {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+

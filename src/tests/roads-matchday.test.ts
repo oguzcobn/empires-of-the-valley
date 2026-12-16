@@ -49,8 +49,8 @@ describe('paved roads, sidewalk and traffic', () => {
   it('keeps Türkiye cars right and Edinburgh cars left while walkers use the curbs', () => {
     expect(vehicleLaneOffset(1, 0, false)).toEqual([0, 0.13]);
     expect(vehicleLaneOffset(1, 0, true)).toEqual([0, -0.13]);
-    expect(pedestrianSidewalkOffset(1, 0, 1)).toEqual([0, 0.3]);
-    expect(pedestrianSidewalkOffset(1, 0, -1)).toEqual([0, -0.3]);
+    expect(pedestrianSidewalkOffset(1, 0, 1)).toEqual([0, 0.39]);
+    expect(pedestrianSidewalkOffset(1, 0, -1)).toEqual([0, -0.39]);
     expect(smoothVehicleTurnOffset(1, 0, 0, 1, 0, false)).toEqual(vehicleLaneOffset(1, 0, false));
     expect(smoothVehicleTurnOffset(1, 0, 0, 1, 1, false)).toEqual(vehicleLaneOffset(0, 1, false));
     expect(smoothVehicleTurnOffset(1, 0, 0, 1, 0.2, false)).toEqual([-0.065, 0.065]);

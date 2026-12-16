@@ -48,7 +48,7 @@ export const setAmbienceMuted = (value: boolean): void => {
 };
 
 /** Target loudness (0..1) of each layer for a city state; shared with the tests. */
-export function ambienceMix(s: AmbienceState): { hum: number; wind: number; rain: number; birds: number; crickets: number; siren: number } {
+export function ambienceMix(s: AmbienceState): { hum: number; wind: number; rain: number; birds: number; crickets: number; siren: number; waves: number } {
   const day = 1 - s.night;
   const warm = s.season === 'summer' || s.season === 'spring';
   return {
@@ -58,6 +58,7 @@ export function ambienceMix(s: AmbienceState): { hum: number; wind: number; rain
     birds: s.season !== 'winter' && s.weather !== 'rain' ? Math.max(0, day - 0.2) : 0,
     crickets: warm && s.weather !== 'rain' ? Math.max(0, s.night - 0.4) * 1.6 : 0,
     siren: s.siren ? 1 : 0,
+    waves: s.weather === 'rain' ? 0.45 : s.season === 'winter' ? 0.35 : 0.25,
   };
 }
 
@@ -66,7 +67,7 @@ type Layer = { gain: GainNode };
 class Ambience {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
-  private layers: Record<'hum' | 'wind' | 'rain' | 'siren', Layer> | null = null;
+  private layers: Record<'hum' | 'wind' | 'rain' | 'siren' | 'waves', Layer> | null = null;
   private nextChirp = 0;
   private nextCricket = 0;
   private unlocked = false;
@@ -112,6 +113,21 @@ class Ambience {
     const hum = layer(brown, 'lowpass', 260);
     const wind = layer(brown, 'bandpass', 520, 0.4);
     const rain = layer(white, 'highpass', 1400);
+    // Gentle rhythmic shoreline / valley river wash modulated by a slow swell LFO
+    const waveFilter = ctx.createBiquadFilter();
+    waveFilter.type = 'lowpass';
+    waveFilter.frequency.value = 420;
+    waveFilter.Q.value = 0.8;
+    const waveLfo = ctx.createOscillator();
+    waveLfo.type = 'sine';
+    waveLfo.frequency.value = 0.14;
+    const waveDepth = ctx.createGain();
+    waveDepth.gain.value = 180;
+    waveLfo.connect(waveDepth).connect(waveFilter.frequency);
+    const waveGain = ctx.createGain();
+    waveGain.gain.value = 0;
+    brown.connect(waveFilter).connect(waveGain).connect(master);
+    const waves: Layer = { gain: waveGain };
     // two-tone siren: an oscillator swept by a slow LFO
     const osc = ctx.createOscillator();
     osc.type = 'sawtooth';
@@ -126,7 +142,8 @@ class Ambience {
     white.start();
     osc.start();
     lfo.start();
-    this.layers = { hum, wind, rain, siren };
+    waveLfo.start();
+    this.layers = { hum, wind, rain, siren, waves };
   }
 
   private chirp(t: number, loud: number): void {
@@ -188,6 +205,7 @@ class Ambience {
       L.wind.gain.gain.setTargetAtTime(mix.wind * 0.12, t, 2);
       L.rain.gain.gain.setTargetAtTime(mix.rain * 0.16, t, 1.5);
       L.siren.gain.gain.setTargetAtTime(mix.siren * 0.035, t, 0.4);
+      L.waves.gain.gain.setTargetAtTime(mix.waves * 0.075, t, 2.2);
       if (mix.birds > 0.05 && t >= this.nextChirp) {
         this.chirp(t + 0.05, mix.birds);
         this.nextChirp = t + 0.8 + Math.random() * 3.5 / mix.birds;

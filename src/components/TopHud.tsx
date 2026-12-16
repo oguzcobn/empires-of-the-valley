@@ -1,4 +1,4 @@
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { useApp } from '../app/store';
 import { calendar, clockHour } from '../game/core/time';
@@ -26,6 +26,8 @@ const SPEEDS: { speed: GameSpeed; label: string; key: string }[] = [
   { speed: 4, label: '4×', key: '3' },
 ];
 
+type FlashDir = 'up' | 'down';
+
 export const TopHud = memo(function TopHud({ game }: { game: GameState }): ReactElement {
   const dispatch = useApp((s) => s.dispatch);
   const openPanel = useApp((s) => s.openPanel);
@@ -37,6 +39,37 @@ export const TopHud = memo(function TopHud({ game }: { game: GameState }): React
   const pop = totalPopulation(p);
   const housing = housingCapacity(p);
 
+  const prevStocksRef = useRef<Partial<Record<ResourceId, number>>>({});
+  const [flashes, setFlashes] = useState<Partial<Record<ResourceId, FlashDir>>>({});
+
+  const { wood, stone, food, gold, tools, research } = p.stocks;
+  useEffect(() => {
+    const current: Record<ResourceId, number> = { wood, stone, food, gold, tools, research };
+    const changed: Partial<Record<ResourceId, FlashDir>> = {};
+    let hasChange = false;
+    for (const id of HUD_RESOURCES) {
+      const whole = Math.floor(current[id] / 1000);
+      const prev = prevStocksRef.current[id];
+      if (prev !== undefined && prev !== whole) {
+        changed[id] = whole > prev ? 'up' : 'down';
+        hasChange = true;
+      }
+      prevStocksRef.current[id] = whole;
+    }
+    if (!hasChange) return;
+    setFlashes((curr) => ({ ...curr, ...changed }));
+    const timer = window.setTimeout(() => {
+      setFlashes((curr) => {
+        const next = { ...curr };
+        for (const key of Object.keys(changed) as ResourceId[]) {
+          if (next[key] === changed[key]) delete next[key];
+        }
+        return next;
+      });
+    }, 420);
+    return () => window.clearTimeout(timer);
+  }, [wood, stone, food, gold, tools, research]);
+
   return (
     <header className="top-hud">
       <button className="btn hud-menu" onClick={() => openPanel('saves')} title={t('hud.menu')} aria-label={t('hud.menu')}>
@@ -46,10 +79,11 @@ export const TopHud = memo(function TopHud({ game }: { game: GameState }): React
         {HUD_RESOURCES.map((id) => {
           const net = flows[id].net;
           const full = caps[id] !== UNCAPPED && p.stocks[id] >= caps[id];
+          const flash = flashes[id];
           return (
             <button
               key={id}
-              className={`chip ${full ? 'full' : ''} ${id === 'food' && net < 0 ? 'warn' : ''}`}
+              className={`chip ${full ? 'full' : ''} ${id === 'food' && net < 0 ? 'warn' : ''} ${flash ? `chip-flash-${flash}` : ''}`}
               onClick={() => openPanel(id === 'research' ? 'research' : 'economy')}
               title={`${t(`resource.${id}`)} — ${t('hud.perDay', { rate: fmtRate(net) })}${full ? ` · ${t('hud.storageFull')}` : ''}`}
               data-testid={`res-${id}`}

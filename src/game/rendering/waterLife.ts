@@ -6,6 +6,7 @@ import { NEIGHBORS4, tileAt } from '../systems/grid';
 import { isoX, isoY, shade } from './iso';
 import { COLORS } from './palette';
 import { markPerson } from './people';
+import { boatBuoyancy } from './naturePhysics';
 
 /**
  * Rich beach and lake life:
@@ -133,14 +134,20 @@ export class WaterLife {
       drawSwimmer(s.g, t, s.skin, s.cap);
     }
 
+    const weather = rain ? 'rain' : 'clear';
+    const timeSec = this.time / 1000;
     for (const b of this.boats) {
       b.angle += (dt / 1000) * b.speed;
       const fx = b.cx + Math.cos(b.angle) * b.rx;
       const fy = b.cy + Math.sin(b.angle) * b.ry;
       const dx = -Math.sin(b.angle) * b.rx;
       const dy = Math.cos(b.angle) * b.ry;
-      b.c.position.set(isoX(fx, fy), isoY(fx, fy) + Math.sin(this.time / 540 + b.cx) * 0.9);
-      b.c.scale.x = dx - dy < 0 ? -1 : 1;
+      const onLake = tileAt(p, Math.floor(fx), Math.floor(fy))?.terrain === 'lake';
+      const buoy = boatBuoyancy(fx, fy, timeSec, onLake, weather);
+      const facing = dx - dy < 0 ? -1 : 1;
+      b.c.position.set(isoX(fx, fy), isoY(fx, fy) + buoy.heaveY);
+      b.c.scale.x = facing;
+      b.c.rotation = buoy.pitchRad * facing;
       b.c.zIndex = fx + fy + 0.05;
     }
 
@@ -150,8 +157,11 @@ export class WaterLife {
       const fy = f.cy + Math.sin(f.angle) * f.ry;
       const dx = -Math.sin(f.angle) * f.rx;
       const dy = Math.cos(f.angle) * f.ry;
-      f.c.position.set(isoX(fx, fy), isoY(fx, fy) + Math.sin(this.time / 620 + f.phase) * 0.45);
-      f.c.scale.x = dx - dy < 0 ? -1 : 1;
+      const buoy = boatBuoyancy(fx, fy, timeSec, true, weather);
+      const facing = dx - dy < 0 ? -1 : 1;
+      f.c.position.set(isoX(fx, fy), isoY(fx, fy) + buoy.heaveY * 0.55);
+      f.c.scale.x = facing;
+      f.c.rotation = buoy.pitchRad * 0.45 * facing;
       f.c.zIndex = fx + fy + 0.03;
       drawWaterfowl(f.g, f.swan, this.time / 480 + f.phase);
     }

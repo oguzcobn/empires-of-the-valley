@@ -388,8 +388,16 @@ export const useApp = create<AppStore>((set, get) => {
       }
       if (cmd.type === 'setGameSpeed' && cmd.speed !== 0) lastSpeed = cmd.speed;
       if (!quiet) {
-        const placeCmds = new Set(['placeBuilding', 'placeRoad', 'placeRoadRoute', 'paveRoad', 'buildTerrace', 'upgradeBuilding']);
-        const sound = placeCmds.has(cmd.type) ? 'place' : cmd.type === 'demolishBuilding' || cmd.type === 'clearTerrain' ? 'error' : 'click';
+        const sound =
+          cmd.type === 'placeRoad' || cmd.type === 'placeRoadRoute' || cmd.type === 'paveRoad'
+            ? 'road'
+            : cmd.type === 'upgradeBuilding'
+              ? 'upgrade'
+              : cmd.type === 'placeBuilding' || cmd.type === 'buildTerrace'
+                ? 'place'
+                : cmd.type === 'demolishBuilding' || cmd.type === 'clearTerrain'
+                  ? 'demolish'
+                  : 'click';
         playSfx(sound);
       }
       commit(result.state);

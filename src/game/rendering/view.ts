@@ -12,4 +12,6 @@ export interface ValleyView {
   panBy(dx: number, dy: number): void;
   /** Camera centre (true map tile coordinates) and zoom, kept when the camera is rotated. */
   getCamera(): { x: number; y: number; zoom: number };
+  /** Captures the live rendered canvas as a PNG data URL for Photo Mode snapshots. */
+  captureSnapshot?(): Promise<string | null>;
 }

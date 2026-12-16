@@ -13,6 +13,7 @@ import { fmtAmount, t } from '../i18n';
 import { artDetail, effectiveQuality, lowerQuality, setAutoCap } from '../app/settings';
 import { ambience } from '../app/ambience';
 import { calendar } from '../game/core/time';
+import type { LightingPreset } from '../game/rendering/cinematicFx';
 
 /** The live renderer, for camera buttons and keyboard shortcuts. Null while not mounted. */
 let current: ValleyView | null = null;
@@ -51,13 +52,29 @@ export function requestDemolish(buildingId: string): void {
   });
 }
 
-export function ValleyCanvas(): ReactElement {
+export interface ValleyCanvasProps {
+  photoMode?: boolean;
+  onTogglePhotoMode?: () => void;
+  lightingOverride?: LightingPreset;
+  cinematicGlide?: boolean;
+}
+
+export function ValleyCanvas({
+  photoMode = false,
+  onTogglePhotoMode,
+  lightingOverride = 'live',
+  cinematicGlide = false,
+}: ValleyCanvasProps = {}): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [placement, setPlacement] = useState<{x:number;y:number}|null>(null);
   const placementRef = useRef(placement);
+  const lightingRef = useRef<LightingPreset>(lightingOverride);
+  const glideRef = useRef<boolean>(cinematicGlide);
   const confirmTouch = useRef<{ id: number; x: number; y: number } | null>(null);
   useEffect(() => { placementRef.current = placement; }, [placement]);
+  useEffect(() => { lightingRef.current = lightingOverride; }, [lightingOverride]);
+  useEffect(() => { glideRef.current = cinematicGlide; }, [cinematicGlide]);
   const tool = useApp((s) => s.tool);
   const placing = tool.kind === 'build';
   const game = useApp((s) => s.game);
@@ -78,10 +95,18 @@ export function ValleyCanvas(): ReactElement {
 
   useEffect(() => {
     const host = hostRef.current!;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const opts = {
-      resolution: quality === 'low' ? 1 : quality === 'medium' ? 1.5 : quality === 'high' ? 2 : 2.5,
+      resolution:
+        quality === 'low'
+          ? Math.min(1.5, Math.max(1, dpr))
+          : quality === 'medium'
+            ? Math.min(2, Math.max(1.5, dpr))
+            : quality === 'high'
+              ? Math.min(2.5, Math.max(2, dpr))
+              : Math.min(3, Math.max(2.5, dpr)),
       antialias: quality !== 'low',
-      cacheBodies: quality !== 'ultra',
+      cacheBodies: quality === 'low' || quality === 'medium',
       rotation,
       // keep looking at the same spot when the camera turns or the renderer is rebuilt
       camera: current?.getCamera() ?? null,
@@ -106,6 +131,8 @@ export function ValleyCanvas(): ReactElement {
               dayNight: s.settings.dayNight,
               weather: s.settings.weather,
               autoQuality: s.settings.graphics === 'auto',
+              lightingOverride: lightingRef.current,
+              cinematicGlide: glideRef.current,
             }
           : null;
       },
@@ -389,11 +416,31 @@ export function ValleyCanvas(): ReactElement {
         </div>
       )}
       <div className="camera-rotate" role="group" aria-label="Harita kamerası">
-        <button className="touch-zoom" type="button" onClick={() => current?.zoomBy(1 / 1.25)} aria-label={t('camera.zoomOut')}>−</button>
-        <button className="touch-zoom" type="button" onClick={() => current?.zoomBy(1.25)} aria-label={t('camera.zoomIn')}>+</button>
-        <button type="button" onClick={() => useApp.getState().rotateCamera(-1)} title="Kamerayı sola döndür (Q)" aria-label="Kamerayı sola döndür"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M5 5H2V2M2.5 5A6 6 0 1 1 3 11.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
-        <span aria-live="polite">{ROTATION_LABEL[rotation]}</span>
-        <button type="button" onClick={() => useApp.getState().rotateCamera(1)} title="Kamerayı sağa döndür (E)" aria-label="Kamerayı sağa döndür"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M11 5h3V2m-.5 3A6 6 0 1 0 13 11.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+        <div className="camera-cluster-zoom">
+          <button className="touch-zoom" type="button" onClick={() => current?.zoomBy(1.25)} title={t('camera.zoomIn')} aria-label={t('camera.zoomIn')}>+</button>
+          <button className="touch-zoom" type="button" onClick={() => current?.zoomBy(1 / 1.25)} title={t('camera.zoomOut')} aria-label={t('camera.zoomOut')}>−</button>
+          {onTogglePhotoMode && (
+            <button
+              className={`camera-photo-btn${photoMode ? ' active' : ''}`}
+              type="button"
+              onClick={onTogglePhotoMode}
+              aria-pressed={photoMode}
+              title="Fotoğraf ve sinematik mod (H)"
+              aria-label="Fotoğraf modu"
+            >
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                <path d="M2.2 5.2h2l1.1-1.6h5.4l1.1 1.6h2a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H2.2a1 1 0 0 1-1-1V6.2a1 1 0 0 1 1-1Z" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" />
+                <circle cx="8" cy="9.2" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.45" />
+              </svg>
+            </button>
+          )}
+        </div>
+        <div className="camera-cluster-nav">
+          <button type="button" onClick={() => useApp.getState().rotateCamera(-1)} title="Kamerayı sola döndür (Q)" aria-label="Kamerayı sola döndür"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M5 5H2V2M2.5 5A6 6 0 1 1 3 11.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+          <span className="camera-compass-label" aria-live="polite">{ROTATION_LABEL[rotation]}</span>
+          <button className="camera-reset-btn" type="button" onClick={() => current?.resetCamera()} title={t('camera.reset')} aria-label={t('camera.reset')}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><circle cx="8" cy="8" r="1.4" fill="currentColor" /><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg></button>
+          <button type="button" onClick={() => useApp.getState().rotateCamera(1)} title="Kamerayı sağa döndür (E)" aria-label="Kamerayı sağa döndür"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M11 5h3V2m-.5 3A6 6 0 1 0 13 11.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
+        </div>
       </div>
       {error && (
         <div className="canvas-error" role="alert">

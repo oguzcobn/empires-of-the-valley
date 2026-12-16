@@ -65,3 +65,80 @@ export function atmosphereFor(hour: number, weather: Weather, night: number): At
   return { warmth, warmColor, starAlpha, cloudAlpha };
 }
 
+export interface WindSample {
+  /** Horizontal wind force (-1..1, negative blows SW-left, positive blows SE-right). */
+  x: number;
+  /** Isometric vertical shear component for ground-hugging drifts. */
+  y: number;
+  /** 0..1 rolling gust strength. */
+  gust: number;
+}
+
+/** Smooth, organic valley breeze & gust model driven purely by elapsed visual time. */
+export function weatherWind(timeMs: number, weather: Weather, season: Season): WindSample {
+  const s = timeMs / 1000;
+  const slowWave = Math.sin(s * 0.24) * 0.55 + Math.sin(s * 0.61 + 1.4) * 0.3 + Math.cos(s * 0.11 - 0.7) * 0.15;
+  const gustWave = Math.pow(Math.max(0, (Math.sin(s * 0.37 + 0.8) + Math.sin(s * 0.89) * 0.55 + 1.1) / 2.65), 2);
+  const baseStrength =
+    weather === 'snow' ? 0.85
+    : weather === 'rain' ? 0.62
+    : season === 'winter' ? 0.52
+    : season === 'autumn' ? 0.58
+    : 0.32;
+  const gust = Math.max(0, Math.min(1, gustWave * baseStrength));
+  const dir = season === 'winter' ? -1 : 1;
+  const x = dir * (0.28 + baseStrength * 0.45 + slowWave * 0.22 + gust * 0.35);
+  const y = Math.abs(x) * 0.48; // 2:1 isometric ground-drift alignment
+  return { x, y, gust };
+}
+
+export interface WeatherProfile {
+  /** Gentle rain shower streak intensity (0..1). */
+  rain: number;
+  /** Isometric ground & water raindrop impact ripples (0..1). */
+  rainSplashes: number;
+  /** Falling snowflake intensity (0..1). */
+  snow: number;
+  /** Ground-skimming winter snow drifts across the isometric valley (0..1). */
+  snowDrifts: number;
+  /** Tumbling autumn falling leaves drifting across the valley (0..1). */
+  autumnLeaves: number;
+  /** Subtle spring blossom petals drifting on clear/overcast spring breezes (0..1). */
+  springPetals: number;
+}
+
+/**
+ * Target intensity (0..1) of every dynamic canvas weather layer for the active season and sky.
+ * Pure visual helper — keeps simulation and economy untouched.
+ */
+export function weatherProfileFor(season: Season, weather: Weather, enabled = true): WeatherProfile {
+  if (!enabled) {
+    return { rain: 0, rainSplashes: 0, snow: 0, snowDrifts: 0, autumnLeaves: 0, springPetals: 0 };
+  }
+  const rain = weather === 'rain' ? (season === 'autumn' ? 0.92 : season === 'spring' ? 0.78 : 0.72) : 0;
+  const rainSplashes = rain > 0 ? Math.min(1, rain * 1.05) : 0;
+  const snow = weather === 'snow' ? 1 : 0;
+  const snowDrifts =
+    season === 'winter'
+      ? weather === 'snow'
+        ? 1
+        : weather === 'overcast'
+          ? 0.52
+          : 0.28
+      : 0;
+  const autumnLeaves =
+    season === 'autumn'
+      ? weather === 'overcast'
+        ? 0.95
+        : weather === 'rain'
+          ? 0.65
+          : 0.82
+      : 0;
+  const springPetals =
+    season === 'spring' && weather !== 'rain' && weather !== 'snow'
+      ? weather === 'clear'
+        ? 0.55
+        : 0.32
+      : 0;
+  return { rain, rainSplashes, snow, snowDrifts, autumnLeaves, springPetals };
+}
